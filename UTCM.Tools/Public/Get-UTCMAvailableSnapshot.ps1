@@ -24,7 +24,7 @@ function Get-UTCMAvailableSnapshot {
         Only return jobs created before this datetime (UTC).
 
     .PARAMETER Top
-        Limit to the N most recent jobs (client-side).
+        Limit to the N most recent jobs using server-side ordering and bounded paging.
 
     .PARAMETER IncludeDetails
         Include resourceLocation and errorDetails in the server-side $select.
@@ -35,8 +35,11 @@ function Get-UTCMAvailableSnapshot {
     .PARAMETER DownloadableOnly
         Keep only jobs that have a non-empty resourceLocation.
 
-        Snapshot artifacts are retained for seven days. A tenant can keep up to
-        12 visible snapshot jobs and may extract up to 20,000 resources per month.
+        Basic allowances include seven-day retention, 12 visible snapshot jobs and
+        20,000 extracted resources per month. Additional licensing can add capacity.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .EXAMPLE
         Get-UTCMAvailableSnapshot
@@ -64,6 +67,7 @@ function Get-UTCMAvailableSnapshot {
         [datetime] $Until,
 
         # New: return at most N newest items (client-side)
+        [ValidateRange(0,2147483647)]
         [int] $Top = 0,
 
         # New: include extra fields (resourceLocation, errorDetails) in server-side $select
@@ -74,7 +78,10 @@ function Get-UTCMAvailableSnapshot {
 
         # New: keep only jobs that expose a downloadable resourceLocation (client-side filter).
         # If needed, this automatically adds resourceLocation to $select.
-        [switch] $DownloadableOnly
+        [switch] $DownloadableOnly,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     # Ensure a Graph token is available
@@ -87,13 +94,19 @@ function Get-UTCMAvailableSnapshot {
     # -------------------------------
     $selectList = @()
     if ($Select -and $Select.Count -gt 0) {
-        $selectList = $Select
+        $selectList = @($Select)
     } else {
         if ($IncludeDetails -or $DownloadableOnly) {
             $selectList = @('id','displayName','createdDateTime','status','resourceLocation','errorDetails','createdBy','resources','tenantId')
         } else {
             $selectList = @('id','displayName','createdDateTime','status','createdBy','resources','tenantId')
         }
+    }
+    if ($DownloadableOnly -and 'resourceLocation' -notin $selectList) {
+        $selectList += 'resourceLocation'
+    }
+    if ($Top -gt 0 -and 'createdDateTime' -notin $selectList) {
+        $selectList += 'createdDateTime'
     }
 
     # -------------------------------
@@ -129,8 +142,12 @@ function Get-UTCMAvailableSnapshot {
     if ($filters.Count -gt 0) {
         $qs += "`$filter=" + [System.Uri]::EscapeDataString(($filters -join ' and '))
     }
+    if ($Top -gt 0) {
+        $qs += "`$orderby=" + [System.Uri]::EscapeDataString('createdDateTime desc')
+        if (-not $DownloadableOnly) { $qs += "`$top=$([math]::Min($Top, 999))" }
+    }
 
-    $uri = $script:SnapshotJobsUri
+    $uri = Get-UTCMApiUri -Uri $script:SnapshotJobsUri -ApiVersion $ApiVersion
     if ($qs.Count -gt 0) {
         $uri = $uri + '?' + ($qs -join '&')
     }
@@ -148,7 +165,10 @@ function Get-UTCMAvailableSnapshot {
         } elseif ($page.PSObject.Properties.Match('@odata.nextLink').Count) {
             $uri = $page.'@odata.nextLink'
         }
-    } while ($uri)
+        $matchedCount = if ($DownloadableOnly) {
+            @($all | Where-Object { -not [string]::IsNullOrWhiteSpace([string](Get-UTCMObjectField $_ @('resourceLocation'))) }).Count
+        } else { $all.Count }
+    } while ($uri -and ($Top -eq 0 -or $matchedCount -lt $Top))
 
     # -------------------------------
     # Client-side shaping
@@ -175,7 +195,7 @@ function Get-UTCMAvailableSnapshot {
 
     # If the caller provided a custom -Select, return the objects as-is to honor the projection
     if ($Select) {
-        return $sorted
+        return ($sorted | Select-Object $Select)
     }
 
     # Otherwise, present a friendly view

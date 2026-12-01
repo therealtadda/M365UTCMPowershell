@@ -4,7 +4,7 @@ function Get-UTCMMonitor {
         Lists or retrieves UTCM configuration monitors.
 
     .DESCRIPTION
-        Queries GET /v1.0/admin/configurationManagement/configurationMonitors to list
+        Queries GET /{apiVersion}/admin/configurationManagement/configurationMonitors to list
         all monitors, or retrieves a specific monitor by ID.
         Monitors run periodically to detect drift from a defined baseline.
 
@@ -17,8 +17,14 @@ function Get-UTCMMonitor {
     .PARAMETER IncludeBaseline
         Include the baseline relationship ($expand=baseline) for detailed resource definitions.
 
+    .PARAMETER IncludeTemplate
+        Expand the pinned template version for an individual beta monitor.
+
     .PARAMETER AsJson
         Return results as a JSON string.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .OUTPUTS
         PSObject or PSObject collection representing configurationMonitor objects.
@@ -45,12 +51,22 @@ function Get-UTCMMonitor {
 
         [switch] $IncludeBaseline,
 
-        [switch] $AsJson
+        [switch] $IncludeTemplate,
+
+        [switch] $AsJson,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
+    if ($IncludeTemplate -and ($ApiVersion -ne 'beta' -or -not $MonitorId)) {
+        throw '-IncludeTemplate requires a MonitorId and the explicit -ApiVersion beta preview opt-in.'
+    }
     if (Get-Command -Name Ensure-GraphConnection -ErrorAction SilentlyContinue) {
         Ensure-GraphConnection -ReadOnly
     }
+
+    $monitorsUri = Get-UTCMApiUri -Uri $script:ConfigurationMonitorsUri -ApiVersion $ApiVersion
 
     # Single monitor by ID
     if ($MonitorId) {
@@ -59,11 +75,14 @@ function Get-UTCMMonitor {
                         'monitorRunFrequencyInHours','createdDateTime','lastModifiedDateTime',
                         'createdBy','lastModifiedBy','inactivationReason','parameters')
         $qs += "`$select=" + [System.Uri]::EscapeDataString(($selectList -join ','))
-        if ($IncludeBaseline) {
-            $qs += "`$expand=baseline"
+        $expands = @()
+        if ($IncludeBaseline) { $expands += 'baseline' }
+        if ($IncludeTemplate) { $expands += 'template($select=version,templateId)' }
+        if ($expands.Count -gt 0) {
+            $qs += "`$expand=" + [System.Uri]::EscapeDataString(($expands -join ','))
         }
 
-        $uri = "$($script:ConfigurationMonitorsUri)/${MonitorId}?" + ($qs -join '&')
+        $uri = "${monitorsUri}/${MonitorId}?" + ($qs -join '&')
         $result = Invoke-GraphRequestWithRetry -Method 'GET' -Uri $uri
 
         if ($AsJson) {
@@ -86,7 +105,7 @@ function Get-UTCMMonitor {
         $qs += "`$filter=" + [System.Uri]::EscapeDataString(($filters -join ' and '))
     }
 
-    $uri = $script:ConfigurationMonitorsUri + '?' + ($qs -join '&')
+    $uri = $monitorsUri + '?' + ($qs -join '&')
 
     # Page through results
     $all = @()

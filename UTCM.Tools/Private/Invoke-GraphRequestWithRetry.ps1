@@ -11,6 +11,19 @@ function Invoke-GraphRequestWithRetry {
 
     $requestUri = Resolve-UTCMGraphUri -Uri $Uri
     $logUri = ([uri]$requestUri).GetLeftPart([UriPartial]::Path)
+
+    if ($Method -ne 'GET') {
+        if (-not (Get-Command -Name Get-MgRequestContext -ErrorAction SilentlyContinue)) {
+            throw 'Cannot verify Microsoft Graph SDK retry settings for a write. Update Microsoft.Graph.Authentication and set Set-MgRequestContext -MaxRetry 0 before retrying.'
+        }
+        $context = Get-MgRequestContext -ErrorAction Stop
+        $sdkRetries = Get-UTCMObjectField $context @('MaxRetry')
+        if ($null -eq $sdkRetries -or [int]$sdkRetries -ne 0) {
+            throw ('Microsoft Graph SDK automatic retries can repeat writes after an ambiguous failure. ' +
+                'Set-MgRequestContext -MaxRetry 0 before running this command; UTCM.Tools will still retry explicit HTTP 429 responses.')
+        }
+    }
+
     $request = @{ Method = $Method; Uri = $requestUri; ErrorAction = 'Stop' }
     if ($null -ne $Body) {
         $request.Body = $Body
@@ -83,6 +96,10 @@ function Invoke-GraphRequestWithRetry {
 
             if ($statusCode -ge 400 -and $statusCode -lt 500 -and $statusCode -ne 429) {
                 throw "Graph request failed with HTTP $statusCode. Method=$Method Uri=$logUri Error: $message"
+            }
+            if ($Method -ne 'GET' -and $statusCode -ne 429) {
+                throw ("Graph write failed with HTTP $statusCode. Method=$Method Uri=$logUri. " +
+                    "The outcome may be unknown; inspect the service state before retrying. Error: $message")
             }
             if ($attempt -ge $MaxRetries) {
                 throw "Graph request failed after $MaxRetries attempts (HTTP $statusCode). Method=$Method Uri=$logUri Error: $message"

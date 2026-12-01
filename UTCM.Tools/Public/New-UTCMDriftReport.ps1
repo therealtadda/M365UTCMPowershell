@@ -42,6 +42,10 @@ function New-UTCMDriftReport {
         Get-UTCMTenantDriftReport supplies both automatically. For manually generated partial
         reports, supply both jobs so the warning and diagnostics cover both sides.
 
+    .PARAMETER ApiVersion
+        Graph API version used to retrieve baseline metadata. Defaults to v1.0;
+        beta is an explicit preview opt-in.
+
     .OUTPUTS
         PSCustomObject with HtmlPath, CsvPath, Added, Missing, Changed, Opened.
 
@@ -65,7 +69,10 @@ function New-UTCMDriftReport {
         [object[]] $SnapshotDiagnostics,
 
         # Open the generated HTML report in the default browser
-        [switch] $Open
+        [switch] $Open,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     function _WriteLog([string]$msg, [string]$color='Gray') {
@@ -90,7 +97,7 @@ function New-UTCMDriftReport {
     # Baseline snapshot metadata for the header (best effort)
     $baseline = $null
     try {
-        $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeDetails
+        $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeDetails -ApiVersion $ApiVersion
     } catch {
         _WriteLog ("Warning: Could not fetch snapshot metadata for header (ID: $SnapshotId). Proceeding without details. Error: $($_.Exception.Message)") 'Yellow'
     }

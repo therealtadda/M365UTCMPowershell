@@ -28,4 +28,25 @@ Describe "Get-UTCMAvailableSnapshot" {
         $json = Get-UTCMAvailableSnapshot -AsJson
         $json | Should -Match '"id":\s*"2"'
     }
+
+    It "Continues paging until Top downloadable snapshots are found" {
+        $script:snapshotPage = 0
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            $script:snapshotPage++
+            if ($script:snapshotPage -eq 1) {
+                @{ value = @(@{ id = 'new'; createdDateTime = '2026-02-08T10:00:00Z'; resourceLocation = '' }); '@odata.nextLink' = '/v1.0/next' }
+            } else {
+                @{ value = @(@{ id = 'downloadable'; createdDateTime = '2026-02-07T10:00:00Z'; resourceLocation = '/v1.0/file' }); '@odata.nextLink' = '/v1.0/extra' }
+            }
+        }
+        $result = @(Get-UTCMAvailableSnapshot -Top 1 -DownloadableOnly -Select id)
+        $result.Count | Should -Be 1
+        $result[0].id | Should -Be 'downloadable'
+        $result[0].PSObject.Properties.Name | Should -Be @('id')
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 2 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            [uri]::UnescapeDataString($Uri) -match '\$orderby=createdDateTime desc' -and
+            [uri]::UnescapeDataString($Uri) -match 'resourceLocation'
+        }
+    }
 }

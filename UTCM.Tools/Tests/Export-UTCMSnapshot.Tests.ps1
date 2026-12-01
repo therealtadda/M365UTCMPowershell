@@ -70,4 +70,49 @@ Describe "Export-UTCMSnapshot" {
         $html | Should -Match 'This snapshot contains no items'
         $html | Should -Match 'partiallySuccessful'
     }
+
+    It "Writes an opt-in bundle with tenant, original scope, status, and normalized items" {
+        Mock -ModuleName UTCM.Tools Invoke-MgGraphRequest {
+            '{"resources":[{"resourceType":"microsoft.agent.sharing","resourceVersion":1,"displayName":"Sharing","properties":{"valueObject":{"enabled":true}}}]}' |
+                Set-Content -LiteralPath $OutputFilePath -Encoding utf8
+        }
+        $job = [pscustomobject]@{
+            id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+            displayName = 'Test'; tenantId = 'tenant-1'; status = 'succeeded'
+            resources = @('microsoft.agent.sharing', 'microsoft.agent.useraccess')
+            errorDetails = @(); resourceLocation = 'https://graph.microsoft.com/v1.0/x'
+        }
+        $paths = @(Export-UTCMSnapshot -Snapshot $job -Path $TestDrive -Format JSON -IncludeMetadata -Overwrite)
+        $bundlePath = $paths | Where-Object { $_ -like '*.bundle.json' }
+        $bundle = Get-Content -LiteralPath $bundlePath -Raw | ConvertFrom-Json
+        $bundle.schemaVersion | Should -Be 1
+        $bundle.snapshot.tenantId | Should -Be 'tenant-1'
+        $bundle.snapshot.resources | Should -Contain 'microsoft.agent.useraccess'
+        $bundle.snapshot.configurationItems[0].resourceVersion | Should -Be 1
+        $bundle.snapshot.configurationItems[0].data.valueObject.enabled | Should -BeTrue
+    }
+
+    It "Fetches missing metadata before producing a bundle" {
+        $full = [pscustomobject]@{
+            id = $script:snap.id; status = 'succeeded'; tenantId = 'tenant-1'
+            resources = @('microsoft.exchange.caPolicy'); errorDetails = @()
+            resourceLocation = 'https://graph.microsoft.com/v1.0/x'
+        }
+        Mock -ModuleName UTCM.Tools Get-UTCMSnapshot { $full }
+        $paths = @(Export-UTCMSnapshot -Snapshot $script:snap -Path $TestDrive -Format JSON -IncludeMetadata -Overwrite)
+        @($paths | Where-Object { $_ -like '*.bundle.json' }).Count | Should -Be 1
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 1 -Exactly -ParameterFilter { $IncludeDetails }
+    }
+
+    It "Refuses a bundle when original requested resources are unavailable" {
+        Mock -ModuleName UTCM.Tools Get-UTCMSnapshot {
+            [pscustomobject]@{
+                id = $script:snap.id; status = 'succeeded'; tenantId = 'tenant-1'
+                resourceLocation = 'https://graph.microsoft.com/v1.0/x'
+            }
+        }
+        { Export-UTCMSnapshot -Snapshot $script:snap -Path $TestDrive -IncludeMetadata } |
+            Should -Throw '*original requested resources*'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 0 -Exactly
+    }
 }

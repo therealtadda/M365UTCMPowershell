@@ -86,6 +86,16 @@ function Get-UTCMAllowListPath {
     (Join-Path $moduleRoot 'Presets\supported-resource-types.json')
 }
 
+function Get-UTCMBuiltinPreviewResourceTypes {
+    [CmdletBinding()]
+    param()
+
+    $moduleRoot = Split-Path -Path $PSScriptRoot -Parent
+    $path = Join-Path $moduleRoot 'Presets\resource-presets.json'
+    $presets = (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).presets
+    return @($presets.AgentPreview) + @($presets.CopilotPreview)
+}
+
 # Built-in tiny fallback if JSON is missing (keeps module functional)
 # Feel free to adjust the default preset names/contents.
 $script:BuiltInResourcePresets = [ordered]@{
@@ -203,13 +213,15 @@ function Test-UTCMResourceTypes {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]] $Resources,
-        [string] $AllowListPath = (Get-UTCMAllowListPath)
+        [string] $AllowListPath = (Get-UTCMAllowListPath),
+        [ValidateSet('v1.0','beta')][string] $ApiVersion = 'v1.0'
     )
 
     if (Test-Path $AllowListPath) {
         try {
             $allow   = Get-Content -Path $AllowListPath -Raw | ConvertFrom-Json -Depth 8
             $allowed = @([string[]]$allow.resourceTypes)
+            if ($ApiVersion -eq 'beta') { $allowed += @(Get-UTCMBuiltinPreviewResourceTypes) }
             if ($allowed.Count -gt 0) {
                 $invalid = $Resources | Where-Object { $_ -notin $allowed }
                 if ($invalid) {

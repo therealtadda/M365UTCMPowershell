@@ -56,6 +56,9 @@ $script:ConfigurationDriftsUri = "$script:GraphBase/configurationDrifts"
 # Configuration monitoring results collection (monitor run history)
 $script:MonitoringResultsUri = "$script:GraphBase/configurationMonitoringResults"
 
+# Preview configuration templates; route explicitly per operation.
+$script:ConfigurationTemplatesUri = "$script:GraphBase/configurationTemplates"
+
 # ---------------------------
 # JSON Preset & Allow-list support
 # ---------------------------
@@ -142,6 +145,14 @@ $publicFunctions = @(
     'Grant-UTCMWorkloadAccess',
     'Initialize-UTCM',
     'Test-UTCMSetup',            # (fixed missing comma)
+    'Get-UTCMCapacityEstimate',
+    'Get-UTCMTemplate',
+    'Get-UTCMTemplateVersion',
+    'New-UTCMTemplate',
+    'New-UTCMTemplateVersion',
+    'Update-UTCMTemplate',
+    'Remove-UTCMTemplate',
+    'Remove-UTCMTemplateVersion',
     'Get-UTCMAvailableSnapshot',
     'New-UTCMSnapshot',
     'Get-UTCMSnapshot',

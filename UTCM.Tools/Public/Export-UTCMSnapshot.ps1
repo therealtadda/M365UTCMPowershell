@@ -10,6 +10,8 @@ function Export-UTCMSnapshot {
         Partial exports emit a warning and retain status, requested resources and errorDetails
         in Snapshot-{jobId}.diagnostics.json beside the exported files. The existing snapshot
         JSON/CSV shapes and returned snapshot-file paths are unchanged.
+        -IncludeMetadata additionally writes a sensitive, self-contained JSON bundle for
+        later comparison, with the original requested scope, tenant, status, and items.
 
         Output formats (all enabled by default — use -Format to choose a subset):
             JSON — configurationItems array (or full payload with -Raw)
@@ -38,8 +40,19 @@ function Export-UTCMSnapshot {
     .PARAMETER PollingIntervalSeconds
         Delay between status polls if the job is not yet complete. (5..300, default 10)
 
+    .PARAMETER TimeoutSeconds
+        Optional maximum wait between polls. A timeout reports the job ID and last status
+        without canceling the job or interrupting an in-flight request.
+
     .PARAMETER Raw
         Write the FULL JSON payload rather than just 'configurationItems'.
+
+    .PARAMETER IncludeMetadata
+        Also write a self-contained snapshot bundle. Requires the source tenant and
+        original requested resource types; these are fetched when absent from the job.
+
+    .PARAMETER ApiVersion
+        Graph API version for job lookups. Defaults to v1.0; beta is opt-in.
 
     .PARAMETER SplitByResourceType
         Write one JSON file per resource instance (ignores -Format).
@@ -66,7 +79,10 @@ function Export-UTCMSnapshot {
         [ValidateSet('JSON','CSV','HTML')]
         [string[]] $Format = @('JSON','CSV','HTML'),
         [ValidateRange(5,300)][int] $PollingIntervalSeconds = 10,
+        [ValidateRange(1,2147483647)][int] $TimeoutSeconds,
         [switch] $Raw,
+        [switch] $IncludeMetadata,
+        [ValidateSet('v1.0','beta')][string] $ApiVersion = 'v1.0',
         [switch] $SplitByResourceType,
         [string[]] $NameFieldOrder = @('displayName','name','id'),
         [switch] $Overwrite,
@@ -142,22 +158,27 @@ function Export-UTCMSnapshot {
     # Resolve the job object from input
     $job = $null
     if ($Snapshot -is [string] -or $Snapshot -is [guid]) {
-        $job = Get-UTCMSnapshot -SnapshotId ([string]$Snapshot) -IncludeDetails
+        $job = Get-UTCMSnapshot -SnapshotId ([string]$Snapshot) -IncludeDetails -ApiVersion $ApiVersion
     } else {
         $job = $Snapshot
     }
 
     # If the job isn't terminal yet, poll until it completes
-    while ($job.status -in @('notStarted','running')) {
-        Start-Sleep -Seconds $PollingIntervalSeconds
-        $job = Get-UTCMSnapshot -SnapshotId $job.id -IncludeDetails
-        _WriteLog ("Export poll: job $($job.id) status = $($job.status)") 'Gray'
+    if ($job.status -in @('notStarted','running')) {
+        $waitParams = @{ Snapshot = $job; PollingIntervalSeconds = $PollingIntervalSeconds; ApiVersion = $ApiVersion }
+        if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $waitParams.TimeoutSeconds = $TimeoutSeconds }
+        $job = Wait-UTCMSnapshotJob @waitParams
     }
 
     $jobFields = if ($job -is [System.Collections.IDictionary]) { @($job.Keys) } else { @($job.PSObject.Properties.Name) }
     if ($job.status -eq 'partiallySuccessful' -and
         ('errorDetails' -notin $jobFields -or 'resources' -notin $jobFields -or 'resourceLocation' -notin $jobFields)) {
-        $job = Get-UTCMSnapshot -SnapshotId $job.id -IncludeDetails
+        $job = Get-UTCMSnapshot -SnapshotId $job.id -IncludeDetails -ApiVersion $ApiVersion
+    }
+    if ($IncludeMetadata -and
+        ([string]::IsNullOrWhiteSpace([string](Get-UTCMObjectField $job @('tenantId'))) -or
+         @(Get-UTCMObjectField $job @('resources') | Where-Object { $null -ne $_ }).Count -eq 0)) {
+        $job = Get-UTCMSnapshot -SnapshotId $job.id -IncludeDetails -ApiVersion $ApiVersion
     }
     $diagnostic = Get-UTCMSnapshotDiagnostic -Snapshot $job
 
@@ -177,6 +198,13 @@ function Export-UTCMSnapshot {
         throw ("Snapshot job '{0}' is not exportable. Status: '{1}'. {2}" -f $job.id, $job.status, $diagnostic.errorSummary)
     }
 
+    if ($IncludeMetadata) {
+        if ([string]::IsNullOrWhiteSpace([string](Get-UTCMObjectField $job @('tenantId')))) {
+            throw "Snapshot job '$($job.id)' does not expose a tenant ID; cannot create a comparable bundle."
+        }
+        $null = @(Get-UTCMComparisonResource -Snapshot $job)
+    }
+
     # Ensure resourceLocation exists
     $resourceLocation = [string](Get-UTCMObjectField $job @('resourceLocation'))
     if ([string]::IsNullOrWhiteSpace($resourceLocation)) {
@@ -188,8 +216,12 @@ function Export-UTCMSnapshot {
 
     $downloadUri = Resolve-UTCMGraphUri -Uri $resourceLocation
     $diagnosticsPath = Join-Path -Path $Path -ChildPath ("Snapshot-{0}.diagnostics.json" -f $job.id)
+    $bundlePath = Join-Path -Path $Path -ChildPath ("Snapshot-{0}.bundle.json" -f $job.id)
     if ($diagnostic.status -eq 'partiallySuccessful' -and (Test-Path -LiteralPath $diagnosticsPath) -and -not $Overwrite) {
         throw "Diagnostics file '$diagnosticsPath' already exists. Use -Overwrite to replace it."
+    }
+    if ($IncludeMetadata -and (Test-Path -LiteralPath $bundlePath) -and -not $Overwrite) {
+        throw "Snapshot bundle '$bundlePath' already exists. Use -Overwrite to replace it."
     }
 
     # Download only from the connected Graph endpoint, using Graph authentication.
@@ -221,6 +253,7 @@ function Export-UTCMSnapshot {
         }
 
         if (-not $isJson) {
+            if ($IncludeMetadata) { throw 'The downloaded snapshot is not JSON; cannot create a comparable bundle.' }
             $rawPath = Join-Path -Path $Path -ChildPath ("Snapshot-{0}.bin" -f $job.id)
             Copy-Item -LiteralPath $tmp -Destination $rawPath -Force
             _WriteLog ("Exported raw UTCM snapshot to '{0}' (job {1}, status {2})" -f $rawPath, $job.id, $job.status) 'Green'
@@ -239,6 +272,37 @@ function Export-UTCMSnapshot {
             $items = $json
         } else {
             $items = @($json)
+        }
+
+        if ($IncludeMetadata) {
+            $normalizedItems = @(foreach ($item in $items) {
+                $normalized = ConvertTo-UTCMSnapshotItem -Item $item
+                if ([string]::IsNullOrWhiteSpace($normalized.type)) {
+                    throw "Snapshot '$($job.id)' contains an item without a resource type; cannot create a comparable bundle."
+                }
+                $normalized
+            })
+            $bundle = [ordered]@{
+                schemaVersion = 1
+                exportedDateTime = [datetime]::UtcNow.ToString('o')
+                apiVersion = $ApiVersion
+                snapshot = [ordered]@{
+                    id = [string]$job.id
+                    displayName = [string](Get-UTCMObjectField $job @('displayName'))
+                    tenantId = [string](Get-UTCMObjectField $job @('tenantId'))
+                    status = $diagnostic.status
+                    resources = @($diagnostic.resources)
+                    errorDetails = @($diagnostic.errorDetails)
+                    createdDateTime = Get-UTCMObjectField $job @('createdDateTime')
+                    completedDateTime = Get-UTCMObjectField $job @('completedDateTime')
+                    configurationItems = $normalizedItems
+                }
+            }
+            $fullBundlePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bundlePath)
+            [System.IO.File]::WriteAllText($fullBundlePath, (ConvertTo-Json -InputObject $bundle -Depth 99),
+                [System.Text.UTF8Encoding]::new($false))
+            $outPaths += $bundlePath
+            _WriteLog ("Bundle -> $bundlePath") 'Green'
         }
 
         # Local helpers that understand both field shapes

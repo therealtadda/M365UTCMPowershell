@@ -1,7 +1,7 @@
 @{
     # Core identity
     RootModule        = 'UTCM.Tools.psm1'
-    ModuleVersion     = '2.0.0'
+    ModuleVersion     = '3.0.0'
     GUID              = 'c8b6d337-2a88-4f7b-b7c0-3e5d21df310a'
     Author            = 'Tadd Axon'
     CompanyName       = 'tadda.org'
@@ -21,6 +21,14 @@
         'Grant-UTCMWorkloadAccess',
         'Initialize-UTCM',
         'Test-UTCMSetup',
+        'Get-UTCMCapacityEstimate',
+        'Get-UTCMTemplate',
+        'Get-UTCMTemplateVersion',
+        'New-UTCMTemplate',
+        'New-UTCMTemplateVersion',
+        'Update-UTCMTemplate',
+        'Remove-UTCMTemplate',
+        'Remove-UTCMTemplateVersion',
         'Get-UTCMAvailableSnapshot',
         'New-UTCMSnapshot',
         'Get-UTCMSnapshot',
@@ -68,6 +76,15 @@
             License    = 'BSD-3-Clause'
 
             ReleaseNotes = @'
+3.0.0
+- BREAKING: before UTCM.Tools creates, updates, or deletes a resource, run Set-MgRequestContext -MaxRetry 0 in the same PowerShell process and Graph session. Writes fail before sending if SDK retries are not disabled. This process-wide setting also affects other Graph SDK requests; direct SDK setup calls are not guarded.
+- Write safety: the shared helper retries explicit HTTP 429 throttling responses only. Other write failures are not retried because their outcome may be unknown; inspect service state before retrying. GET requests retain transient-error retries.
+- Reject unsuccessful snapshot-derived monitor and template baselines; compare JSON object keys canonically while preserving array order and meaningful differences.
+- Add optional snapshot NoWait/timeout behavior, durable metadata bundles and strict same-tenant/same-scope archive comparisons, single drift/result lookups and bounded server-ordered paging.
+- Add opt-in per-operation beta routing, Agent/Copilot presets and resourceVersion preservation. Add immutable template/version management and explicitly pinned monitoring-only template monitors; remediation and applyOnce remain unsupported.
+- Add read-only M365 Admin Services and preview permission diagnostics, caller-supplied capacity estimates, and explicit job cleanup guidance.
+- Make publishing WhatIf independent of an API key and dependency installation; correct contributor paths.
+
 2.0.0
 - Safety change: comparisons now reject incomplete snapshots by default, before creating a current-state job when the baseline is already partial. Use -AllowPartialComparison only for investigation; warnings and incomplete report banners prevent clean drift conclusions.
 - Default comparison scope uses the baseline's original requested resources, including empty types. Missing requested-scope metadata requires an explicit comparison preset/resource list rather than silently narrowing coverage.

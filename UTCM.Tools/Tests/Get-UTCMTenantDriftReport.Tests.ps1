@@ -41,6 +41,25 @@ Describe "Get-UTCMTenantDriftReport (orchestrator) with bind-time validation" {
         $res | Should -Not -BeNullOrEmpty
     }
 
+    It "Passes preview routing and the timeout through creation, comparison, and export" {
+        Mock -ModuleName UTCM.Tools Export-UTCMSnapshot {}
+        Get-UTCMTenantDriftReport -CreateSnapshot -CompareToCurrent -ExportJson -NoPrompt `
+            -ApiVersion beta -TimeoutSeconds 42 | Out-Null
+
+        Should -Invoke -ModuleName UTCM.Tools New-UTCMSnapshot -Times 1 -Exactly -ParameterFilter {
+            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
+        }
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 1 -Exactly -ParameterFilter {
+            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
+        }
+        Should -Invoke -ModuleName UTCM.Tools Export-UTCMSnapshot -Times 1 -Exactly -ParameterFilter {
+            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
+        }
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 0 -Exactly -ParameterFilter {
+            $ApiVersion -ne 'beta'
+        }
+    }
+
     It "Throws when no snapshot and -NoPrompt set (no interactive selection)" {
         { Get-UTCMTenantDriftReport -NoPrompt } | Should -Throw
     }

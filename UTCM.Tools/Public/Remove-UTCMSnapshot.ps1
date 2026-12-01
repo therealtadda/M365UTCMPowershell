@@ -4,11 +4,14 @@ function Remove-UTCMSnapshot {
         Deletes a UTCM snapshot job by ID.
 
     .DESCRIPTION
-        Sends DELETE /v1.0/admin/configurationManagement/configurationSnapshotJobs/{id}
+        Sends DELETE /{apiVersion}/admin/configurationManagement/configurationSnapshotJobs/{id}
         to permanently remove a snapshot job and its associated artifact.
 
     .PARAMETER SnapshotId
         The GUID of the snapshot job to delete.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .EXAMPLE
         Remove-UTCMSnapshot -SnapshotId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
@@ -25,7 +28,10 @@ function Remove-UTCMSnapshot {
             if (-not (Validate-Guid $_)) { throw "SnapshotId '$_' is not a valid GUID." }
             $true
         })]
-        [string] $SnapshotId
+        [string] $SnapshotId,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     process {
@@ -37,7 +43,8 @@ function Remove-UTCMSnapshot {
             return
         }
 
-        $uri = "$($script:SnapshotJobsUri)/${SnapshotId}"
+        $jobsUri = Get-UTCMApiUri -Uri $script:SnapshotJobsUri -ApiVersion $ApiVersion
+        $uri = "${jobsUri}/${SnapshotId}"
         Invoke-GraphRequestWithRetry -Method 'DELETE' -Uri $uri | Out-Null
 
         if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {

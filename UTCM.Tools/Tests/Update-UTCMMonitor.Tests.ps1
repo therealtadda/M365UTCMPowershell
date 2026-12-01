@@ -24,6 +24,19 @@ Describe "UTCM monitor lifecycle" {
         { Update-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } | Should -Throw '*at least one property*'
     }
 
+    It "Refuses to update an applyOnce preview monitor" {
+        Mock -ModuleName UTCM.Tools Get-UTCMMonitor { @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; mode = 'applyOnce' } }
+        { Update-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -Status active -ApiVersion beta } |
+            Should -Throw '*applyOnce*outside this module*'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 0 -Exactly -ParameterFilter { $Method -eq 'PATCH' }
+    }
+
+    It "Rejects a preview baseline on the GA endpoint" {
+        $baseline = @{ resources = @(@{ displayName = 'Agent'; resourceType = 'microsoft.agent.sharing'; properties = @{ value = 1 } }) }
+        { Update-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -Baseline $baseline } |
+            Should -Throw '*-ApiVersion beta*'
+    }
+
     It "Deletes a monitor by DELETE" {
         Remove-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -Confirm:$false
         Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -ParameterFilter {

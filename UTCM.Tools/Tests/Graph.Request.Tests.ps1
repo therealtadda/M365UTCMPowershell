@@ -47,6 +47,7 @@ Describe 'Graph retries and downloads' {
         Mock -ModuleName UTCM.Tools Ensure-GraphConnection {}
         Mock -ModuleName UTCM.Tools Write-Log {}
         Mock -ModuleName UTCM.Tools Start-Sleep {}
+        Mock -ModuleName UTCM.Tools Get-MgRequestContext { [pscustomobject]@{ MaxRetry = 0 } }
     }
 
     It 'Throws after the last attempt without sleeping again for HTTP <Status>' -ForEach @(
@@ -94,6 +95,49 @@ Describe 'Graph retries and downloads' {
         }
         Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 2 -Exactly
         Should -Invoke -ModuleName UTCM.Tools Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'Refuses writes when SDK retries could replay a mutation' {
+        Mock -ModuleName UTCM.Tools Get-MgRequestContext { [pscustomobject]@{ MaxRetry = 3 } }
+        Mock -ModuleName UTCM.Tools Invoke-MgGraphRequest {}
+        InModuleScope UTCM.Tools {
+            { Invoke-GraphRequestWithRetry -Method POST -Uri '/v1.0/test' } |
+                Should -Throw '*Set-MgRequestContext -MaxRetry 0*'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 0 -Exactly
+    }
+
+    It 'Does not retry an ambiguous write after HTTP <Status>' -ForEach @(
+        @{ Status = 0 }, @{ Status = 500 }, @{ Status = 503 }, @{ Status = 504 }
+    ) {
+        Mock -ModuleName UTCM.Tools Invoke-MgGraphRequest {
+            $exception = [Exception]::new('Connection or service failure')
+            $exception | Add-Member ResponseStatusCode $Status
+            throw $exception
+        }
+        InModuleScope UTCM.Tools {
+            { Invoke-GraphRequestWithRetry -Method POST -Uri '/v1.0/test' } |
+                Should -Throw '*outcome may be unknown*inspect the service state*'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 1 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Start-Sleep -Times 0 -Exactly
+    }
+
+    It 'Retries a write after an explicit throttling response' {
+        $script:writeAttempts = 0
+        Mock -ModuleName UTCM.Tools Invoke-MgGraphRequest {
+            $script:writeAttempts++
+            if ($script:writeAttempts -eq 1) {
+                $exception = [Exception]::new('Throttled')
+                $exception | Add-Member ResponseStatusCode 429
+                throw $exception
+            }
+            @{ id = 'created' }
+        }
+        InModuleScope UTCM.Tools {
+            (Invoke-GraphRequestWithRetry -Method POST -Uri '/v1.0/test').id | Should -Be 'created'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 2 -Exactly
     }
 
     It 'Does not echo sensitive query parameters in its own error context' {

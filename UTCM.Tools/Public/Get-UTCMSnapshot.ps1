@@ -21,6 +21,9 @@ function Get-UTCMSnapshot {
     .PARAMETER AsJson
         Return the result as a JSON string.
 
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
+
     .OUTPUTS
         PSObject representing the snapshot job, optionally with configurationItems attached.
 
@@ -52,7 +55,10 @@ function Get-UTCMSnapshot {
         [switch] $IncludeItems,
 
         # Return JSON instead of an object
-        [switch] $AsJson
+        [switch] $AsJson,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     # Ensure we have a Graph token (uses the module helper if present)
@@ -68,7 +74,8 @@ function Get-UTCMSnapshot {
     $qs = "`$select=" + [System.Uri]::EscapeDataString(($select -join ','))
 
     # 2) GET the job
-    $uri = "$($script:SnapshotJobsUri)/${SnapshotId}?${qs}"
+    $jobsUri = Get-UTCMApiUri -Uri $script:SnapshotJobsUri -ApiVersion $ApiVersion
+    $uri = "${jobsUri}/${SnapshotId}?${qs}"
     $job = Invoke-GraphRequestWithRetry -Method 'GET' -Uri $uri -Headers @{ Prefer = 'include-unknown-enum-members' }
 
     # 3) If the caller wants items, download from resourceLocation (for completed jobs)
@@ -122,34 +129,7 @@ function Get-UTCMSnapshot {
             # Normalize items so downstream consumers (Compare-UTCMConfiguration,
             # New-UTCMDriftReport, Export-UTCMSnapshot) get a consistent shape with
             # id/displayName/type/data regardless of the raw payload variant.
-            $normalizedItems = @(foreach ($it in $items) {
-                $idVal = $null
-                if ($it.PSObject.Properties.Name -contains 'id' -and $it.id) { $idVal = [string]$it.id }
-                elseif ($it.PSObject.Properties.Name -contains 'resourceInstanceIdentifier' -and $it.resourceInstanceIdentifier) { $idVal = [string]$it.resourceInstanceIdentifier }
-                elseif ($it.PSObject.Properties.Name -contains 'properties' -and $it.properties) {
-                    foreach ($p in 'Id','Identity','Guid','ObjectId') {
-                        if ($it.properties.PSObject.Properties.Name -contains $p -and $it.properties.$p) { $idVal = [string]$it.properties.$p; break }
-                    }
-                }
-
-                $typeVal = $null
-                if ($it.PSObject.Properties.Name -contains 'resourceType' -and $it.resourceType) { $typeVal = [string]$it.resourceType }
-                elseif ($it.PSObject.Properties.Name -contains 'type' -and $it.type) { $typeVal = [string]$it.type }
-
-                $dataVal = $null
-                if ($it.PSObject.Properties.Name -contains 'properties') { $dataVal = $it.properties }
-                elseif ($it.PSObject.Properties.Name -contains 'data') { $dataVal = $it.data }
-
-                $displayVal = $null
-                if ($it.PSObject.Properties.Name -contains 'displayName') { $displayVal = [string]$it.displayName }
-
-                [pscustomobject]@{
-                    id          = $idVal
-                    displayName = $displayVal
-                    type        = $typeVal
-                    data        = $dataVal
-                }
-            })
+            $normalizedItems = @(foreach ($it in $items) { ConvertTo-UTCMSnapshotItem -Item $it })
 
             # Attach both the normalized items and the raw payload for power users
             if ($job.PSObject.Properties.Name -contains 'configurationItems') {

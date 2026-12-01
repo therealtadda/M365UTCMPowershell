@@ -41,6 +41,7 @@ Describe "Get-UTCMMonitor" {
                 monitorRunFrequencyInHours = 6
             }
         }
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -ParameterFilter { $Method -eq 'DELETE' } {}
     }
 
     It "Lists all monitors sorted by createdDateTime descending" {
@@ -57,5 +58,30 @@ Describe "Get-UTCMMonitor" {
     It "Returns JSON when -AsJson is used" {
         $json = Get-UTCMMonitor -AsJson
         $json | Should -Match '"displayName".*Exchange Monitor'
+    }
+
+    It "Routes beta per call without changing the v1.0 default" {
+        Get-UTCMMonitor -ApiVersion beta | Out-Null
+        Get-UTCMMonitor | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '^/beta/admin/configurationManagement/configurationMonitors'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '^/v1\.0/admin/configurationManagement/configurationMonitors'
+        }
+    }
+
+    It "Expands the pinned template version for a single beta monitor" {
+        Get-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -IncludeTemplate -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            [uri]::UnescapeDataString($Uri) -match '\$expand=template\(\$select=version,templateId\)'
+        }
+    }
+
+    It "Routes monitor deletion to beta when explicitly requested" {
+        Remove-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'DELETE' -and $Uri -match '^/beta/admin/configurationManagement/configurationMonitors/'
+        }
     }
 }

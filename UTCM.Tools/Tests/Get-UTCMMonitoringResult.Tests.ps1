@@ -54,4 +54,41 @@ Describe "Get-UTCMMonitoringResult" {
             $Uri -match 'filter.*monitorId'
         }
     }
+
+    It "Retrieves a single monitoring result by ID" {
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; tenantId = 't'; runStatus = 'successful' }
+        }
+        (Get-UTCMMonitoringResult -ResultId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -IncludeTenant).tenantId |
+            Should -Be 't'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '/configurationMonitoringResults/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\?'
+        }
+    }
+
+    It "Routes an individual monitoring result read to beta when requested" {
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; runStatus = 'successful' }
+        }
+        Get-UTCMMonitoringResult -ResultId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '^/beta/admin/configurationManagement/configurationMonitoringResults/'
+        }
+    }
+
+    It "Requests newest-first pages and stops after Top items" {
+        $script:resultPage = 0
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            $script:resultPage++
+            @{
+                value = @(@{ id = "r$script:resultPage"; runInitiationDateTime = "2026-03-0$(4 - $script:resultPage)T00:00:00Z" })
+                '@odata.nextLink' = '/v1.0/next'
+            }
+        }
+        @(Get-UTCMMonitoringResult -Top 2).Count | Should -Be 2
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 2 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            [uri]::UnescapeDataString($Uri) -match '\$orderby=runInitiationDateTime desc' -and $Uri -match '\$top=2'
+        }
+    }
 }

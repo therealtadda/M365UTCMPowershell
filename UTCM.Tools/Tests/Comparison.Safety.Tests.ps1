@@ -212,4 +212,99 @@ Describe "Comparison completeness and original requested scope" {
             Should -Throw '*comparison requires succeeded snapshots*'
         Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 0 -Exactly
     }
+
+    It "Treats reordered object keys as equal without changing array order or null values" {
+        $script:safeBaseline.configurationItems[0].data = [pscustomobject][ordered]@{
+            Zebra = @([ordered]@{ Second = 2; First = 1 }, $null)
+            Alpha = [ordered]@{ Empty = @(); Nested = [ordered]@{ Y = $true; X = 'value' } }
+        }
+        $script:safeComparison.configurationItems = @(
+            [pscustomobject]@{
+                id = 'existing'
+                displayName = 'Existing'
+                type = 'microsoft.entra.securitydefaults'
+                data = [ordered]@{
+                    Alpha = [ordered]@{ Nested = [ordered]@{ X = 'value'; Y = $true }; Empty = @() }
+                    Zebra = @([ordered]@{ First = 1; Second = 2 }, $null)
+                }
+            }
+        )
+        @(Compare-UTCMConfiguration -BaselineSnapshotId $script:safeBaseline.id -CompareSnapshotId $script:safeComparison.id).Count |
+            Should -Be 0
+    }
+
+    It "Still detects <Case> differences" -ForEach @(
+        @{ Case = 'array order'; BaselineData = @{ Values = @(1, 2) }; ComparisonData = @{ Values = @(2, 1) } }
+        @{ Case = 'string case'; BaselineData = @{ Value = 'On' }; ComparisonData = @{ Value = 'on' } }
+        @{ Case = 'scalar type'; BaselineData = @{ Value = 1 }; ComparisonData = @{ Value = '1' } }
+        @{ Case = 'null versus empty string'; BaselineData = @{ Value = $null }; ComparisonData = @{ Value = '' } }
+    ) {
+        $script:safeBaseline.configurationItems[0].data = $BaselineData
+        $script:safeComparison.configurationItems = @(
+            [pscustomobject]@{
+                id = 'existing'; displayName = 'Existing'
+                type = 'microsoft.entra.securitydefaults'; data = $ComparisonData
+            }
+        )
+        @(Compare-UTCMConfiguration -BaselineSnapshotId $script:safeBaseline.id -CompareSnapshotId $script:safeComparison.id).Count |
+            Should -Be 2
+    }
+
+    Context "Archived snapshots" {
+        BeforeEach {
+            $script:baselineFile = Join-Path $TestDrive 'baseline.bundle.json'
+            $script:comparisonFile = Join-Path $TestDrive 'comparison.bundle.json'
+            $script:safeBaseline | Add-Member -NotePropertyName tenantId -NotePropertyValue 'tenant-1' -Force
+            $script:safeComparison | Add-Member -NotePropertyName tenantId -NotePropertyValue 'tenant-1' -Force
+            ConvertTo-Json -InputObject @{ schemaVersion = 1; snapshot = $script:safeBaseline } -Depth 20 |
+                Set-Content -LiteralPath $script:baselineFile
+            ConvertTo-Json -InputObject @{ schemaVersion = 1; snapshot = $script:safeComparison } -Depth 20 |
+                Set-Content -LiteralPath $script:comparisonFile
+        }
+
+        It "Compares two complete bundles without a Graph connection" {
+            $diff = @(Compare-UTCMConfiguration -BaselinePath $script:baselineFile -ComparePath $script:comparisonFile)
+            $diff.Count | Should -Be 1
+            $diff[0].id | Should -Be 'new-rule'
+            Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+            Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 0 -Exactly
+        }
+
+        It "Compares an archived baseline against a service snapshot" {
+            $diff = @(Compare-UTCMConfiguration -BaselinePath $script:baselineFile -CompareSnapshotId $script:safeComparison.id)
+            $diff.Count | Should -Be 1
+            Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly -ParameterFilter { $ReadOnly }
+        }
+
+        It "Rejects a partial bundle even with the investigation override" {
+            $script:safeBaseline.status = 'partiallySuccessful'
+            ConvertTo-Json -InputObject @{ schemaVersion = 1; snapshot = $script:safeBaseline } -Depth 20 |
+                Set-Content -LiteralPath $script:baselineFile
+            { Compare-UTCMConfiguration -BaselinePath $script:baselineFile -ComparePath $script:comparisonFile -AllowPartialComparison } |
+                Should -Throw '*partiallySuccessful*'
+        }
+
+        It "Rejects mismatched original resource scopes" {
+            $script:safeComparison.resources = @('microsoft.entra.securitydefaults')
+            ConvertTo-Json -InputObject @{ schemaVersion = 1; snapshot = $script:safeComparison } -Depth 20 |
+                Set-Content -LiteralPath $script:comparisonFile
+            { Compare-UTCMConfiguration -BaselinePath $script:baselineFile -ComparePath $script:comparisonFile } |
+                Should -Throw '*matching original requested resource types*'
+        }
+
+        It "Rejects mismatched source tenants" {
+            $script:safeComparison.tenantId = 'other-tenant'
+            ConvertTo-Json -InputObject @{ schemaVersion = 1; snapshot = $script:safeComparison } -Depth 20 |
+                Set-Content -LiteralPath $script:comparisonFile
+            { Compare-UTCMConfiguration -BaselinePath $script:baselineFile -ComparePath $script:comparisonFile } |
+                Should -Throw '*matching, known source tenant IDs*'
+        }
+
+        It "Checks the connected tenant before creating a current-state job" {
+            Mock -ModuleName UTCM.Tools Get-MgContext { [pscustomobject]@{ TenantId = 'other-tenant' } }
+            { Compare-UTCMConfiguration -BaselinePath $script:baselineFile } |
+                Should -Throw '*connected Graph tenant to match*'
+            Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 0 -Exactly
+        }
+    }
 }

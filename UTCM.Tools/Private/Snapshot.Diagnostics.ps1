@@ -47,6 +47,31 @@ function Assert-UTCMComparableSnapshot {
     $PSCmdlet.ThrowTerminatingError($record)
 }
 
+function Assert-UTCMMonitorSnapshot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $Snapshot,
+        [switch] $RequireStatus
+    )
+
+    $diagnostic = Get-UTCMSnapshotDiagnostic -Snapshot $Snapshot
+    if ($diagnostic.status -eq 'succeeded') { return }
+    if ([string]::IsNullOrWhiteSpace($diagnostic.status) -and -not $RequireStatus) {
+        Write-Warning 'The supplied snapshot has no status; its completeness cannot be verified.'
+        return
+    }
+
+    $message = ("Snapshot '{0}' has status '{1}'; monitor baselines require a succeeded snapshot. {2}" -f
+        $diagnostic.id, $diagnostic.status, $diagnostic.errorSummary)
+    $record = [System.Management.Automation.ErrorRecord]::new(
+        [System.InvalidOperationException]::new($message),
+        'UTCM.IncompleteSnapshotMonitorBaseline',
+        [System.Management.Automation.ErrorCategory]::InvalidData,
+        $Snapshot
+    )
+    $PSCmdlet.ThrowTerminatingError($record)
+}
+
 function Get-UTCMComparisonResource {
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Snapshot)

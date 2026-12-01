@@ -46,10 +46,12 @@ Describe 'Reviewed snapshot resource presets' {
 
     It 'Lists the new preset alongside all existing presets' {
         $names = @(Get-UTCMPreset)
-        $names.Count | Should -Be 10
+        $names.Count | Should -Be 12
         $names | Should -Contain 'AllSupported'
         $names | Should -Contain 'TenantCore'
         $names | Should -Contain 'TeamsCore+Voice'
+        $names | Should -Contain 'AgentPreview'
+        $names | Should -Contain 'CopilotPreview'
     }
 
     It 'Returns the named wrapper and raw resources using ordered-dictionary lookup' {
@@ -203,6 +205,31 @@ Describe 'AllSupported snapshot requests' {
             )
             $Method -eq 'POST' -and $Body.resources.Count -eq 15 -and
                 @(Compare-Object $Body.resources $expected).Count -eq 0
+        }
+    }
+
+    It 'Keeps Agent and Copilot presets separate from the GA catalogue' {
+        $agent = @(Get-UTCMPreset -Name AgentPreview -Raw)
+        $copilot = @(Get-UTCMPreset -Name CopilotPreview -Raw)
+        $agent.Count | Should -Be 3
+        $copilot.Count | Should -Be 19
+        $copilot | Should -Not -Contain 'microsoft.copilot.videogeneration'
+        @(Get-UTCMPreset -Name AllSupported -Raw).Count | Should -Be 244
+    }
+
+    It 'Requires explicit beta opt-in for preview snapshot resources' {
+        { New-UTCMSnapshot -Preset AgentPreview -NoWait } | Should -Throw '*-ApiVersion beta*'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 0 -Exactly
+    }
+
+    It 'Submits a preview preset to the beta endpoint without changing the GA default' {
+        New-UTCMSnapshot -Preset AgentPreview -ApiVersion beta -NoWait -WarningAction Stop | Out-Null
+        New-UTCMSnapshot -Preset TenantCore -NoWait | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -match '^/beta/' -and $Body.resources.Count -eq 3
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -match '^/v1\.0/' -and $Body.resources.Count -eq 15
         }
     }
 

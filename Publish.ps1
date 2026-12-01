@@ -11,7 +11,8 @@
       5. Publishes to the PowerShell Gallery (or any configured repository).
 
     Use -WhatIf for a dry run, -SkipTests to skip Pester, -SkipAnalyzer to skip PSScriptAnalyzer.
-    Provide -NuGetApiKey or set the PSGALLERY_API_KEY environment variable.
+    Dry runs do not install missing tools or require a key. Provide -ApiKey or set
+    the PSGALLERY_API_KEY environment variable for an actual publish.
 
 .PARAMETER ApiKey
     Gallery API key. Falls back to $env:PSGALLERY_API_KEY if omitted.
@@ -78,13 +79,22 @@ if (-not $SkipTests) {
     $testsDir = Join-Path $moduleDir 'Tests'
     if (Test-Path $testsDir) {
         Write-Step "Running Pester tests"
-        if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
-            Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
-        }
-        Import-Module Pester -MinimumVersion 5.0.0 -Force
-        $result = Invoke-Pester -Path $testsDir -CI -PassThru
-        if ($result.FailedCount -gt 0) {
-            throw ("Pester reported {0} failed test(s); aborting publish." -f $result.FailedCount)
+        $pesterAvailable = @(Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0.0' }).Count -gt 0
+        if (-not $pesterAvailable -and $WhatIfPreference) {
+            Write-Warning 'Pester is not installed; the dry run cannot execute the tests.'
+        } else {
+            if (-not $pesterAvailable) {
+                Install-Module Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+            }
+            Import-Module Pester -MinimumVersion 5.0.0 -Force
+            $result = & {
+                $WhatIfPreference = $false
+                Invoke-Pester -Path $testsDir -PassThru
+            }
+            if ($result.Result -ne 'Passed') {
+                throw ("Pester result was '{0}' with {1} failed test(s); aborting publish." -f
+                    $result.Result, $result.FailedCount)
+            }
         }
     } else {
         Write-Host "No Tests/ folder found; skipping Pester." -ForegroundColor Yellow
@@ -96,20 +106,26 @@ if (-not $SkipTests) {
 # --- 3. Optional: PSScriptAnalyzer ------------------------------------------
 if (-not $SkipAnalyzer) {
     Write-Step "Running PSScriptAnalyzer"
-    if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
-        Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-    }
-    Import-Module PSScriptAnalyzer -Force
-    $diags = Invoke-ScriptAnalyzer -Path $moduleDir -Recurse -Severity @('Error','Warning') -ExcludeRule @('PSAvoidUsingWriteHost')
-    if ($diags) {
-        $diags | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize | Out-Host
-        $errors = @($diags | Where-Object Severity -eq 'Error')
-        if ($errors.Count -gt 0) {
-            throw ("PSScriptAnalyzer reported {0} error(s); aborting publish." -f $errors.Count)
-        }
-        Write-Host "PSScriptAnalyzer reported warnings only; continuing." -ForegroundColor Yellow
+    $analyzerAvailable = @(Get-Module -ListAvailable PSScriptAnalyzer).Count -gt 0
+    if (-not $analyzerAvailable -and $WhatIfPreference) {
+        Write-Warning 'PSScriptAnalyzer is not installed; the dry run cannot perform static analysis.'
     } else {
-        Write-Host "PSScriptAnalyzer: clean." -ForegroundColor Green
+        if (-not $analyzerAvailable) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+        }
+        Import-Module PSScriptAnalyzer -Force
+        $diags = Invoke-ScriptAnalyzer -Path $moduleDir -Recurse -Severity @('Error','Warning') `
+            -ExcludeRule @('PSAvoidUsingWriteHost') -WhatIf:$false
+        if ($diags) {
+            $diags | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize | Out-Host
+            $errors = @($diags | Where-Object Severity -eq 'Error')
+            if ($errors.Count -gt 0) {
+                throw ("PSScriptAnalyzer reported {0} error(s); aborting publish." -f $errors.Count)
+            }
+            Write-Host "PSScriptAnalyzer reported warnings only; continuing." -ForegroundColor Yellow
+        } else {
+            Write-Host "PSScriptAnalyzer: clean." -ForegroundColor Green
+        }
     }
 } else {
     Write-Host "-SkipAnalyzer specified; skipping PSScriptAnalyzer." -ForegroundColor Yellow
@@ -161,28 +177,22 @@ Write-Host ("Staged module exports {0} commands." -f $count) -ForegroundColor Gr
 # --- 5. Publish --------------------------------------------------------------
 Write-Step ("Publishing to {0}" -f $Repository)
 
-if (-not $ApiKey) {
-    throw "No API key provided. Pass -ApiKey or set `$env:PSGALLERY_API_KEY."
-}
-
-# Prefer Publish-PSResource (PSResourceGet / PowerShellGet v3). It uses modern NuGet
-# metadata and avoids the "<licenseUrl> element will be deprecated" warning that
-# legacy Publish-Module emits. Fall back to Publish-Module only if unavailable.
-$useV3 = $false
-if (Get-Command -Name Publish-PSResource -ErrorAction SilentlyContinue) {
-    $useV3 = $true
-} else {
-    Write-Host "Microsoft.PowerShell.PSResourceGet not installed; attempting install for modern publishing..." -ForegroundColor Yellow
-    try {
-        Install-Module Microsoft.PowerShell.PSResourceGet -Scope CurrentUser -Force -AllowClobber
-        Import-Module Microsoft.PowerShell.PSResourceGet -Force
-        if (Get-Command -Name Publish-PSResource -ErrorAction SilentlyContinue) { $useV3 = $true }
-    } catch {
-        Write-Host ("Falling back to legacy Publish-Module: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
-    }
-}
-
 if ($PSCmdlet.ShouldProcess(("{0} {1}" -f $stagedInfo.Name, $stagedInfo.Version), "Publish to $Repository")) {
+    if (-not $ApiKey) {
+        throw "No API key provided. Pass -ApiKey or set `$env:PSGALLERY_API_KEY."
+    }
+
+    $useV3 = [bool](Get-Command -Name Publish-PSResource -ErrorAction SilentlyContinue)
+    if (-not $useV3) {
+        Write-Host "Microsoft.PowerShell.PSResourceGet not installed; attempting install for modern publishing..." -ForegroundColor Yellow
+        try {
+            Install-Module Microsoft.PowerShell.PSResourceGet -Scope CurrentUser -Force -AllowClobber
+            Import-Module Microsoft.PowerShell.PSResourceGet -Force
+            $useV3 = [bool](Get-Command -Name Publish-PSResource -ErrorAction SilentlyContinue)
+        } catch {
+            Write-Host ("Falling back to legacy Publish-Module: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
     if ($useV3) {
         $params = @{
             Path        = $stageModule
@@ -209,5 +219,4 @@ if ($PSCmdlet.ShouldProcess(("{0} {1}" -f $stagedInfo.Name, $stagedInfo.Version)
     Write-Host "Verify with: Find-PSResource UTCM.Tools  (or: Find-Module UTCM.Tools)" -ForegroundColor Gray
 } else {
     Write-Host "Dry run: publish skipped. Staged artifact: $stageModule" -ForegroundColor Yellow
-    Write-Host ("Would publish via: {0}" -f ($(if ($useV3) { 'Publish-PSResource' } else { 'Publish-Module' }))) -ForegroundColor Gray
 }

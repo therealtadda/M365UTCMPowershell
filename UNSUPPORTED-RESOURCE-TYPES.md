@@ -19,6 +19,8 @@ The [shipped presets](UTCM.Tools/Presets/resource-presets.json) include `AllSupp
 containing **244 unique resource types**. The
 [warn-only allow-list](UTCM.Tools/Presets/supported-resource-types.json) contains the
 same identifiers. Existing presets and the `TenantCore` default are unchanged.
+The separate `AgentPreview` and `CopilotPreview` presets target the beta API and are
+not included in this v1.0 catalogue. See [preview guidance](README.md#beta-agent-copilot-and-templates).
 
 | Workload namespace | Source catalogue | Excluded | AllSupported |
 |---|---:|---:|---:|

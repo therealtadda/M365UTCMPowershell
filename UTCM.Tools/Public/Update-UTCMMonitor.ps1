@@ -29,6 +29,10 @@ function Update-UTCMMonitor {
     .PARAMETER Status
         Monitor status: active or inactive.
 
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
+        Updating applyOnce or unrecognized beta monitor modes is not supported.
+
     .EXAMPLE
         Update-UTCMMonitor -MonitorId $id -DisplayName 'Exchange Monitor'
 
@@ -56,7 +60,10 @@ function Update-UTCMMonitor {
         [hashtable] $Parameters,
 
         [ValidateSet('active','inactive')]
-        [string] $Status
+        [string] $Status,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     process {
@@ -64,7 +71,24 @@ function Update-UTCMMonitor {
         if ($PSBoundParameters.ContainsKey('DisplayName')) { $body['displayName'] = $DisplayName }
         if ($PSBoundParameters.ContainsKey('Description')) { $body['description'] = $Description }
         if ($PSBoundParameters.ContainsKey('Baseline')) {
-            $body['baseline'] = $Baseline
+            $baselineCopy = @{} + $Baseline
+            $resources = Get-UTCMObjectField $Baseline @('resources')
+            if ($null -ne $resources) {
+                $baselineCopy.resources = @(
+                    foreach ($resource in @($resources)) {
+                        $resourceCopy = @{}
+                        if ($resource -is [System.Collections.IDictionary]) {
+                            foreach ($key in $resource.Keys) { $resourceCopy[$key] = $resource[$key] }
+                        } else {
+                            foreach ($property in $resource.PSObject.Properties) { $resourceCopy[$property.Name] = $property.Value }
+                        }
+                        $validated = ConvertTo-UTCMBaselineResource -Resources @($resourceCopy) -ApiVersion $ApiVersion
+                        if ($validated.ContainsKey('resourceVersion')) { $resourceCopy.resourceVersion = $validated.resourceVersion }
+                        $resourceCopy
+                    }
+                )
+            }
+            $body['baseline'] = $baselineCopy
             Write-Warning "Updating the monitor baseline deletes previously generated monitoring results and detected drifts for this monitor."
         }
         if ($PSBoundParameters.ContainsKey('Parameters')) { $body['parameters'] = $Parameters }
@@ -74,14 +98,22 @@ function Update-UTCMMonitor {
             throw "Specify at least one property to update."
         }
 
-        Ensure-GraphConnection
-
         if (-not $PSCmdlet.ShouldProcess($MonitorId, "Update UTCM configuration monitor")) {
             return
         }
 
-        $uri = "$($script:ConfigurationMonitorsUri)/$MonitorId"
+        Ensure-GraphConnection
+        if ($ApiVersion -eq 'beta') {
+            $current = Get-UTCMMonitor -MonitorId $MonitorId -ApiVersion $ApiVersion
+            $mode = Get-UTCMObjectField $current @('mode')
+            if ($mode -ne 'monitorOnly') {
+                throw "Updating beta monitors in mode '$mode' is not supported; applyOnce and unknown modes are outside this module's preview scope."
+            }
+        }
+
+        $monitorsUri = Get-UTCMApiUri -Uri $script:ConfigurationMonitorsUri -ApiVersion $ApiVersion
+        $uri = "$monitorsUri/$MonitorId"
         Invoke-GraphRequestWithRetry -Method 'PATCH' -Uri $uri -Body $body | Out-Null
-        return Get-UTCMMonitor -MonitorId $MonitorId
+        return Get-UTCMMonitor -MonitorId $MonitorId -ApiVersion $ApiVersion
     }
 }

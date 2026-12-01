@@ -4,10 +4,13 @@ function Remove-UTCMMonitor {
         Deletes a UTCM configuration monitor.
 
     .DESCRIPTION
-        Sends DELETE /v1.0/admin/configurationManagement/configurationMonitors/{id}.
+        Sends DELETE /{apiVersion}/admin/configurationManagement/configurationMonitors/{id}.
 
     .PARAMETER MonitorId
         GUID of the monitor to delete.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .EXAMPLE
         Remove-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
@@ -24,7 +27,10 @@ function Remove-UTCMMonitor {
             if (-not (Validate-Guid $_)) { throw "MonitorId '$_' is not a valid GUID." }
             $true
         })]
-        [string] $MonitorId
+        [string] $MonitorId,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     process {
@@ -33,7 +39,8 @@ function Remove-UTCMMonitor {
             return
         }
 
-        $uri = "$($script:ConfigurationMonitorsUri)/$MonitorId"
+        $monitorsUri = Get-UTCMApiUri -Uri $script:ConfigurationMonitorsUri -ApiVersion $ApiVersion
+        $uri = "$monitorsUri/$MonitorId"
         Invoke-GraphRequestWithRetry -Method 'DELETE' -Uri $uri | Out-Null
     }
 }

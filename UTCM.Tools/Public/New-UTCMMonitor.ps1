@@ -9,9 +9,9 @@ function New-UTCMMonitor {
         Monitors run periodically (every 6 hours at fixed GMT times: 6 AM, 12 PM, 6 PM, 12 AM)
         and compare the current tenant configuration against the specified baseline.
 
-        A tenant may have up to 30 monitors and can monitor up to 800 configuration
-        resources per day across all monitors. Monitor updates are not permitted to
-        change the fixed six-hour frequency.
+        Basic allowances include 30 monitors and 800 resource evaluations per day;
+        additional licensing can add capacity. Monitor updates cannot change the
+        fixed six-hour frequency.
 
         The baseline defines which resources and property values to monitor. When a property
         drifts from its desired value, the API records a configurationDrift that can be
@@ -40,7 +40,14 @@ function New-UTCMMonitor {
         captured configuration items will be converted into the baseline. Internally
         fetches the snapshot via Get-UTCMSnapshot -IncludeItems and pipes its items
         through ConvertTo-UTCMMonitorResource, applying any of the filtering
-        parameters below.
+        parameters below. The snapshot must have succeeded; partial snapshots are rejected.
+
+    .PARAMETER TemplateId
+        Preview template identifier. Requires -TemplateVersion and -ApiVersion beta.
+
+    .PARAMETER TemplateVersion
+        Explicit numbered version or latest. Latest is resolved once at creation;
+        the monitor does not automatically move to later versions.
 
     .PARAMETER ResourceType
         When sourcing from -SnapshotId: optional resource-type allow-list used to
@@ -60,6 +67,9 @@ function New-UTCMMonitor {
 
     .PARAMETER Parameters
         Optional hashtable of key-value pairs that can be referenced in the baseline.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .OUTPUTS
         PSObject representing the created configurationMonitor.
@@ -116,8 +126,12 @@ function New-UTCMMonitor {
 
         [string] $Description,
 
+        [Parameter(ParameterSetName = 'FromResources')]
+        [Parameter(ParameterSetName = 'FromSnapshot')]
         [string] $BaselineDisplayName,
 
+        [Parameter(ParameterSetName = 'FromResources')]
+        [Parameter(ParameterSetName = 'FromSnapshot')]
         [string] $BaselineDescription,
 
         [Parameter(Mandatory, ParameterSetName = 'FromResources')]
@@ -143,75 +157,84 @@ function New-UTCMMonitor {
         [Parameter(ParameterSetName = 'FromSnapshot')]
         [string[]] $ExcludeProperty,
 
-        [hashtable] $Parameters
+        [Parameter(Mandatory, ParameterSetName = 'FromTemplate')]
+        [ValidateNotNullOrEmpty()]
+        [string] $TemplateId,
+
+        [Parameter(Mandatory, ParameterSetName = 'FromTemplate')]
+        [ValidatePattern('^(?:[1-9][0-9]*|latest)$')]
+        [string] $TemplateVersion,
+
+        [hashtable] $Parameters,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
+
+    if ($PSCmdlet.ParameterSetName -eq 'FromTemplate' -and $ApiVersion -ne 'beta') {
+        throw 'Template-linked monitors require the explicit -ApiVersion beta preview opt-in.'
+    }
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, "Create UTCM configuration monitor")) {
+        return
+    }
 
     if (Get-Command -Name Ensure-GraphConnection -ErrorAction SilentlyContinue) {
         Ensure-GraphConnection
     }
 
-    if (-not $BaselineDisplayName) {
-        $BaselineDisplayName = "$DisplayName Baseline"
-    }
-
-    # If sourcing from a snapshot, materialize BaselineResources via the converter.
-    if ($PSCmdlet.ParameterSetName -eq 'FromSnapshot') {
-        if (-not (Get-Command -Name ConvertTo-UTCMMonitorResource -ErrorAction SilentlyContinue)) {
-            throw "ConvertTo-UTCMMonitorResource is not available; cannot build baseline from snapshot."
+    $body = @{ displayName = $DisplayName }
+    $resourceObjects = @()
+    if ($PSCmdlet.ParameterSetName -eq 'FromTemplate') {
+        $body.template = @{ templateId = $TemplateId; version = $TemplateVersion }
+    } else {
+        if (-not $BaselineDisplayName) {
+            $BaselineDisplayName = "$DisplayName Baseline"
         }
 
-        $convertParams = @{ SnapshotId = $SnapshotId }
-        if ($ResourceType)    { $convertParams['ResourceType']    = $ResourceType }
-        if ($Identity)        { $convertParams['Identity']        = $Identity }
-        if ($IncludeProperty) { $convertParams['IncludeProperty'] = $IncludeProperty }
-        if ($ExcludeProperty) { $convertParams['ExcludeProperty'] = $ExcludeProperty }
+        # If sourcing from a snapshot, materialize BaselineResources via the converter.
+        if ($PSCmdlet.ParameterSetName -eq 'FromSnapshot') {
+            if (-not (Get-Command -Name ConvertTo-UTCMMonitorResource -ErrorAction SilentlyContinue)) {
+                throw "ConvertTo-UTCMMonitorResource is not available; cannot build baseline from snapshot."
+            }
 
-        $BaselineResources = @(ConvertTo-UTCMMonitorResource @convertParams)
+            $convertParams = @{ SnapshotId = $SnapshotId; ApiVersion = $ApiVersion }
+            if ($ResourceType)    { $convertParams['ResourceType']    = $ResourceType }
+            if ($Identity)        { $convertParams['Identity']        = $Identity }
+            if ($IncludeProperty) { $convertParams['IncludeProperty'] = $IncludeProperty }
+            if ($ExcludeProperty) { $convertParams['ExcludeProperty'] = $ExcludeProperty }
 
-        if (-not $BaselineResources -or $BaselineResources.Count -eq 0) {
-            throw ("Snapshot '{0}' produced no resources for the supplied filters; nothing to monitor." -f $SnapshotId)
+            $BaselineResources = @(ConvertTo-UTCMMonitorResource @convertParams)
+
+            if (-not $BaselineResources -or $BaselineResources.Count -eq 0) {
+                throw ("Snapshot '{0}' produced no resources for the supplied filters; nothing to monitor." -f $SnapshotId)
+            }
         }
-    }
 
-    # Build baseline resource objects
-    $resourceObjects = foreach ($res in $BaselineResources) {
-        if (-not $res.displayName -or -not $res.resourceType -or -not $res.properties) {
-            throw "Each BaselineResources entry must have 'displayName', 'resourceType', and 'properties' keys."
-        }
-        @{
-            displayName  = $res.displayName
-            resourceType = $res.resourceType
-            properties   = $res.properties
-        }
-    }
-
-    $body = @{
-        displayName = $DisplayName
-        baseline    = @{
+        $resourceObjects = @(ConvertTo-UTCMBaselineResource -Resources $BaselineResources -ApiVersion $ApiVersion)
+        $body.baseline = @{
             displayName = $BaselineDisplayName
             resources   = @($resourceObjects)
+        }
+        if ($BaselineDescription) {
+            $body.baseline.description = $BaselineDescription
         }
     }
 
     if ($Description) {
         $body['description'] = $Description
     }
-    if ($BaselineDescription) {
-        $body['baseline']['description'] = $BaselineDescription
-    }
     if ($Parameters) {
         $body['parameters'] = $Parameters
     }
-
-    if (-not $PSCmdlet.ShouldProcess($DisplayName, "Create UTCM configuration monitor")) {
-        return
-    }
+    if ($ApiVersion -eq 'beta') { $body.mode = 'monitorOnly' }
 
     if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
-        Write-Log -Message ("Creating UTCM monitor: {0} (resources={1})" -f $DisplayName, ($resourceObjects.Count)) -Color Cyan
+        $source = if ($PSCmdlet.ParameterSetName -eq 'FromTemplate') { "template=$TemplateId, version=$TemplateVersion" } else { "resources=$($resourceObjects.Count)" }
+        Write-Log -Message ("Creating UTCM monitor: {0} ({1})" -f $DisplayName, $source) -Color Cyan
     }
 
-    $result = Invoke-GraphRequestWithRetry -Method 'POST' -Uri $script:ConfigurationMonitorsUri -Body $body
+    $uri = Get-UTCMApiUri -Uri $script:ConfigurationMonitorsUri -ApiVersion $ApiVersion
+    $result = Invoke-GraphRequestWithRetry -Method 'POST' -Uri $uri -Body $body
 
     if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
         Write-Log -Message ("Monitor created: {0} (id={1}, status={2})" -f $result.displayName, $result.id, $result.status) -Color Green

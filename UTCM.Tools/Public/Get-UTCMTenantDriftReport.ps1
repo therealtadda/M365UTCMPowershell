@@ -55,6 +55,12 @@ function Get-UTCMTenantDriftReport {
     .PARAMETER PollingIntervalSeconds
         Seconds between polls during snapshot creation. Default: 10.
 
+    .PARAMETER TimeoutSeconds
+        Optional maximum wait for each newly created or exported snapshot job.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
+
     .PARAMETER GraphScopes
         Graph scopes for the connection. Defaults to ConfigurationMonitoring.Read.All for
         read-only workflows, or ConfigurationMonitoring.ReadWrite.All when creating snapshots.
@@ -98,6 +104,12 @@ function Get-UTCMTenantDriftReport {
         [ValidateRange(5,300)]
         [int] $PollingIntervalSeconds = 10,
 
+        [ValidateRange(1,2147483647)]
+        [int] $TimeoutSeconds,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0',
+
         [string[]] $GraphScopes = @('ConfigurationMonitoring.ReadWrite.All'),
 
         # Resources for the "current" comparison snapshot.
@@ -120,12 +132,12 @@ function Get-UTCMTenantDriftReport {
     # Quick list mode: leverage the improved listing cmdlet
     if ($ListSnapshots) {
         # Show newest, completed, downloadable jobs for practical use
-        return Get-UTCMAvailableSnapshot -OnlyCompleted -DownloadableOnly
+        return Get-UTCMAvailableSnapshot -OnlyCompleted -DownloadableOnly -ApiVersion $ApiVersion
     }
 
     # If no SnapshotId and no CreateSnapshot => optionally prompt to select one (unless -NoPrompt)
     if (-not $SnapshotId -and -not $CreateSnapshot) {
-        $snapshots = Get-UTCMAvailableSnapshot -OnlyCompleted -DownloadableOnly
+        $snapshots = Get-UTCMAvailableSnapshot -OnlyCompleted -DownloadableOnly -ApiVersion $ApiVersion
         if (-not $snapshots -or $snapshots.Count -eq 0) {
             throw "No snapshots exist. Use -CreateSnapshot to generate a new baseline."
         }
@@ -153,7 +165,9 @@ function Get-UTCMTenantDriftReport {
     # Create a fresh snapshot (uses module defaults, e.g., 'TenantCore' preset).
     if ($CreateSnapshot) {
         # New-UTCMSnapshot returns the final job object (status + resourceLocation).
-        $job = New-UTCMSnapshot -PollingIntervalSeconds $PollingIntervalSeconds
+        $snapshotParams = @{ PollingIntervalSeconds = $PollingIntervalSeconds; ApiVersion = $ApiVersion }
+        if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $snapshotParams.TimeoutSeconds = $TimeoutSeconds }
+        $job = New-UTCMSnapshot @snapshotParams
         if ($job.status -notin @('succeeded','partiallySuccessful')) {
             $errors = $null
             if ($job.PSObject.Properties.Name -contains 'errorDetails') {
@@ -164,7 +178,7 @@ function Get-UTCMTenantDriftReport {
         $SnapshotId = $job.id
     }
 
-    $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeDetails
+    $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeDetails -ApiVersion $ApiVersion
 
     # Export baseline if requested (downloads from resourceLocation under the hood)
     if ($ExportJson) {
@@ -172,7 +186,9 @@ function Get-UTCMTenantDriftReport {
             throw "Resolve-OutputPath utility is not available. Ensure your Private helpers are loaded."
         }
         $resolvedPath = Resolve-OutputPath -Path $OutputPath
-        Export-UTCMSnapshot -Snapshot $baseline -Path $resolvedPath -Format JSON -Overwrite | Out-Null
+        $exportParams = @{ Snapshot = $baseline; Path = $resolvedPath; Format = 'JSON'; Overwrite = $true; ApiVersion = $ApiVersion }
+        if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $exportParams.TimeoutSeconds = $TimeoutSeconds }
+        Export-UTCMSnapshot @exportParams | Out-Null
     }
 
     # Optionally compare against the current state
@@ -239,22 +255,28 @@ function Get-UTCMTenantDriftReport {
             throw "Could not determine resources for current-state comparison."
         }
 
-        $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeItems
+        $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeItems -ApiVersion $ApiVersion
         Assert-UTCMComparableSnapshot -Snapshot $baseline -Role 'Baseline' -AllowPartialComparison:$AllowPartialComparison
 
         Write-Host ("Creating current-state snapshot with {0} resource type(s)..." -f $compResources.Count) -ForegroundColor Cyan
-        $current = Get-UTCMCurrentStateSnapshot -Resources $compResources -PollingIntervalSeconds $PollingIntervalSeconds `
-            -AllowPartialComparison:$AllowPartialComparison
+        $currentParams = @{
+            Resources = $compResources
+            PollingIntervalSeconds = $PollingIntervalSeconds
+            AllowPartialComparison = $AllowPartialComparison
+            ApiVersion = $ApiVersion
+        }
+        if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $currentParams.TimeoutSeconds = $TimeoutSeconds }
+        $current = Get-UTCMCurrentStateSnapshot @currentParams
         Assert-UTCMComparableSnapshot -Snapshot $current -Role 'Comparison' -AllowPartialComparison:$AllowPartialComparison
 
         $diff = Compare-UTCMConfiguration -BaselineSnapshotId $SnapshotId -CompareSnapshotId $current.id `
-            -AllowPartialComparison:$AllowPartialComparison
+            -AllowPartialComparison:$AllowPartialComparison -ApiVersion $ApiVersion
         $compared = $true
 
         # Fetch current items for full-state page in the drift report
         $currentItems = $null
         try {
-            $currentSnap = Get-UTCMSnapshot -SnapshotId $current.id -IncludeItems
+            $currentSnap = Get-UTCMSnapshot -SnapshotId $current.id -IncludeItems -ApiVersion $ApiVersion
             if ($currentSnap.PSObject.Properties.Name -contains 'configurationItems') {
                 $currentItems = $currentSnap.configurationItems
             }
@@ -282,6 +304,7 @@ function Get-UTCMTenantDriftReport {
             SnapshotId = $SnapshotId
             OutputPath = $resolved
             SnapshotDiagnostics = @($baseline, $current)
+            ApiVersion = $ApiVersion
         }
         if ($currentItems) {
             $reportParams['CurrentItems'] = $currentItems

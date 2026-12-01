@@ -15,6 +15,13 @@ Describe "Remove-UTCMSnapshot" {
         }
     }
 
+    It "Routes snapshot deletion to beta when explicitly requested" {
+        Remove-UTCMSnapshot -SnapshotId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'DELETE' -and $Uri -match '^/beta/admin/configurationManagement/configurationSnapshotJobs/'
+        }
+    }
+
     It "Rejects an invalid GUID" {
         { Remove-UTCMSnapshot -SnapshotId 'not-a-guid' -Confirm:$false } | Should -Throw
     }

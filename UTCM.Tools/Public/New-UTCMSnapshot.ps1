@@ -12,11 +12,21 @@ function New-UTCMSnapshot {
 
         DisplayName is auto-sanitized to meet the API constraint (letters, numbers, and spaces only).
 
-        Snapshot artifacts are retained for seven days. A tenant can have up to 12
-        visible snapshot jobs and may extract up to 20,000 resources per month.
+        Basic allowances include 12 visible snapshot jobs, 20,000 extracted resources
+        per month, and seven-day retention. Additional licensing can add capacity.
 
     .PARAMETER PollingIntervalSeconds
         Seconds between status polls while the job runs. Default: 10.
+
+    .PARAMETER TimeoutSeconds
+        Optional maximum time spent waiting for the job. A timeout includes the job ID
+        and last observed status; it does not cancel the job or interrupt an in-flight request.
+
+    .PARAMETER NoWait
+        Return the submitted job immediately without polling.
+
+    .PARAMETER ApiVersion
+        Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .PARAMETER Resources
         Explicit UTCM resource identifiers. Overrides -Preset.
@@ -34,7 +44,7 @@ function New-UTCMSnapshot {
         Snapshot description. Default: "Baseline snapshot".
 
     .OUTPUTS
-        The completed snapshot job object, including id, status, resources, resourceLocation and errorDetails.
+        The completed job object, or the submitted job when -NoWait is used.
 
     .EXAMPLE
         New-UTCMSnapshot
@@ -54,6 +64,14 @@ function New-UTCMSnapshot {
         [ValidateRange(5,300)]
         [int] $PollingIntervalSeconds = 10,
 
+        [ValidateRange(1,2147483647)]
+        [int] $TimeoutSeconds,
+
+        [switch] $NoWait,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0',
+
         # Supply explicit UTCM resource identifiers (overrides -Preset)
         [Parameter(ParameterSetName = 'Explicit')]
         [string[]] $Resources,
@@ -67,20 +85,25 @@ function New-UTCMSnapshot {
         [string] $Description = "Baseline snapshot"
     )
 
-    # Ensure we have a valid Graph token (module helper, if present)
-    if (Get-Command -Name Ensure-GraphConnection -ErrorAction SilentlyContinue) {
-        Ensure-GraphConnection
-    }
-
     # Resolve resources via JSON presets or explicit list, then warn (non-blocking) on unknown types
     $effectiveResources = Resolve-UTCMResources -Resources $Resources -Preset $Preset
-    Test-UTCMResourceTypes -Resources $effectiveResources | Out-Null
+    if ($ApiVersion -ne 'beta' -and @($effectiveResources | Where-Object { $_ -match '^microsoft\.(agent|copilot)\.' }).Count -gt 0) {
+        throw 'Agent and Copilot resources require the explicit -ApiVersion beta preview opt-in.'
+    }
+    Test-UTCMResourceTypes -Resources $effectiveResources -ApiVersion $ApiVersion | Out-Null
 
     # UTCM API allows only letters, digits, and spaces in displayName
     $DisplayName = ($DisplayName -replace '[^a-zA-Z0-9 ]', ' ') -replace '\s+', ' '
     $DisplayName = $DisplayName.Trim()
 
-    # Build the request body – UTCM action REQUIRES 'resources'
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, "Create UTCM snapshot")) {
+        return
+    }
+
+    if (Get-Command -Name Ensure-GraphConnection -ErrorAction SilentlyContinue) {
+        Ensure-GraphConnection
+    }
+
     $body = @{
         displayName = $DisplayName
         description = $Description
@@ -91,25 +114,19 @@ function New-UTCMSnapshot {
         Write-Log -Message ("Starting UTCM snapshot: {0} (resources={1})" -f $DisplayName, ($effectiveResources -join ', ')) -Color Cyan
     }
 
-    if (-not $PSCmdlet.ShouldProcess($DisplayName, "Create UTCM snapshot")) {
-        return
-    }
-
     # --- Start the snapshot job (UTCM action endpoint) ---
     # Correct endpoint: POST /v1.0/admin/configurationManagement/configurationSnapshots/createSnapshot
-    $job = Invoke-GraphRequestWithRetry -Method 'POST' -Uri $script:CreateSnapshotActionUri -Body $body
-
-    # --- Poll until terminal status (notStarted|running -> succeeded|failed|partiallySuccessful) ---
-    do {
-        Start-Sleep -Seconds $PollingIntervalSeconds
-
-        $status = Get-UTCMSnapshot -SnapshotId $job.id -IncludeDetails
-
-        if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
-            Write-Log -Message "Snapshot status: $($status.status)" -Color Gray
-        }
+    $uri = Get-UTCMApiUri -Uri $script:CreateSnapshotActionUri -ApiVersion $ApiVersion
+    $job = Invoke-GraphRequestWithRetry -Method 'POST' -Uri $uri -Body $body
+    $jobId = [string](Get-UTCMObjectField $job @('id'))
+    if (-not (Validate-Guid $jobId)) {
+        throw "The snapshot service did not return a valid job ID; inspect existing jobs before retrying."
     }
-    while ($status.status -in @('notStarted','running'))
+    if ($NoWait) { return $job }
+
+    $waitParams = @{ Snapshot = $job; PollInitially = $true; PollingIntervalSeconds = $PollingIntervalSeconds; ApiVersion = $ApiVersion }
+    if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $waitParams.TimeoutSeconds = $TimeoutSeconds }
+    $status = Wait-UTCMSnapshotJob @waitParams
 
     # --- Terminal evaluation ---
     $diagnostic = Get-UTCMSnapshotDiagnostic -Snapshot $status

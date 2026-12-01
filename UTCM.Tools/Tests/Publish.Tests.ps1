@@ -39,7 +39,7 @@ Describe 'Publish content allowlist' {
         $originalTemp = $env:TEMP
         try {
             $env:TEMP = $script:publishTemp
-            & $script:publishScript -SkipTests -SkipAnalyzer -WhatIf -ApiKey 'not-a-real-api-key'
+            & $script:publishScript -SkipTests -SkipAnalyzer -WhatIf -ApiKey ''
             $stageDirectories = @(Get-ChildItem -LiteralPath $script:publishTemp -Directory -Filter 'utcm-publish-*')
             $stageDirectories.Count | Should -Be 1
             $stagedModule = Join-Path $stageDirectories[0].FullName 'UTCM.Tools'
@@ -54,5 +54,62 @@ Describe 'Publish content allowlist' {
         } finally {
             $env:TEMP = $originalTemp
         }
+    }
+
+    It 'Warns about missing validation tools without installing them during a dry run' {
+        $originalTemp = $env:TEMP
+        try {
+            $env:TEMP = $script:publishTemp
+            $warnings = & {
+                function Get-Module {
+                    [CmdletBinding()]
+                    param([Parameter(Position = 0)][string] $Name, [switch] $ListAvailable)
+                    if ($ListAvailable -and $Name -in @('Pester', 'PSScriptAnalyzer')) { return }
+                    Microsoft.PowerShell.Core\Get-Module @PSBoundParameters
+                }
+                & $script:publishScript -WhatIf -ApiKey '' 3>&1 |
+                    Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+            }
+            $warnings.Count | Should -Be 2
+            Should -Invoke Install-Module -Times 0 -Exactly
+            Should -Invoke Publish-PSResource -Times 0 -Exactly
+        } finally {
+            $env:TEMP = $originalTemp
+        }
+    }
+
+    It 'Aborts publishing when a Pester container fails without failed test cases' {
+        Mock Import-Module {}
+        Mock Invoke-Pester { [pscustomobject]@{ Result = 'Failed'; FailedCount = 0 } }
+
+        { & $script:publishScript -SkipAnalyzer -WhatIf -ApiKey '' } |
+            Should -Throw "*Pester result was 'Failed'*0 failed test(s)*"
+        Should -Invoke Publish-PSResource -Times 0 -Exactly
+    }
+
+    It 'Actually runs validation during a dry run and rejects analyzer errors' {
+        function Get-Module {
+            [CmdletBinding()]
+            param([Parameter(Position = 0)][string] $Name, [switch] $ListAvailable)
+            if ($ListAvailable -and $Name -in @('Pester', 'PSScriptAnalyzer')) {
+                return [pscustomobject]@{ Version = [version]'6.0.0' }
+            }
+            Microsoft.PowerShell.Core\Get-Module @PSBoundParameters
+        }
+        function Invoke-ScriptAnalyzer {
+            [CmdletBinding(SupportsShouldProcess)]
+            param($Path, [switch] $Recurse, $Severity, $ExcludeRule)
+            if ($WhatIfPreference) { throw 'WhatIf prevented analysis' }
+            [pscustomobject]@{ Severity = 'Error'; RuleName = 'Synthetic'; ScriptName = 'fixture.ps1'; Line = 1; Message = 'Synthetic error' }
+        }
+        Mock Import-Module {}
+        Mock Invoke-Pester {
+            if ($WhatIfPreference) { throw 'WhatIf prevented tests' }
+            [pscustomobject]@{ Result = 'Passed'; FailedCount = 0 }
+        }
+
+        { & $script:publishScript -WhatIf -ApiKey '' } |
+            Should -Throw '*PSScriptAnalyzer reported 1 error(s)*'
+        Should -Invoke Publish-PSResource -Times 0 -Exactly
     }
 }

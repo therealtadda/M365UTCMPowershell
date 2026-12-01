@@ -13,6 +13,10 @@ function ConvertTo-UTCMMonitorResource {
           - The snapshot object itself (with a .configurationItems collection), or
           - Individual configurationItems.
 
+        Snapshots with an unsuccessful status cannot be used as monitor baselines.
+        A snapshot object without status produces a warning; individual items do not
+        carry enough information to verify the completeness of their source.
+
         Optional filtering lets you narrow a full-tenant snapshot down to just the
         resources/properties you want monitored.
 
@@ -23,6 +27,9 @@ function ConvertTo-UTCMMonitorResource {
     .PARAMETER SnapshotId
         Alternative to piping: a snapshot GUID to fetch and convert in-line.
         Internally calls Get-UTCMSnapshot -IncludeItems.
+
+    .PARAMETER ApiVersion
+        Graph API version for snapshot lookup. Defaults to v1.0; beta is opt-in.
 
     .PARAMETER ResourceType
         Optional resource-type allow-list (e.g. 'microsoft.exchange.sharedmailbox').
@@ -83,10 +90,14 @@ function ConvertTo-UTCMMonitorResource {
 
         [string[]] $ExcludeProperty,
 
-        [string] $DisplayNameTemplate
+        [string] $DisplayNameTemplate,
+
+        [ValidateSet('v1.0','beta')]
+        [string] $ApiVersion = 'v1.0'
     )
 
     begin {
+        $knownPreviewTypes = if ($ApiVersion -eq 'beta') { @(Get-UTCMBuiltinPreviewResourceTypes) } else { @() }
         # Build comparison sets once (case-insensitive)
         $typeSet = $null
         if ($ResourceType) {
@@ -153,6 +164,7 @@ function ConvertTo-UTCMMonitorResource {
             $itemId   = $null
             $itemName = $null
             $itemData = $null
+            $itemVersion = $null
 
             if ($item -is [System.Collections.IDictionary]) {
                 if ($item.Contains('type'))         { $itemType = [string]$item['type'] }
@@ -161,6 +173,7 @@ function ConvertTo-UTCMMonitorResource {
                 if ($item.Contains('displayName'))  { $itemName = [string]$item['displayName'] }
                 if ($item.Contains('data'))         { $itemData = $item['data'] }
                 elseif ($item.Contains('properties')) { $itemData = $item['properties'] }
+                if ($item.Contains('resourceVersion')) { $itemVersion = $item['resourceVersion'] }
             } else {
                 $names = @()
                 try { $names = $item.PSObject.Properties.Name } catch { $names = @() }
@@ -170,6 +183,7 @@ function ConvertTo-UTCMMonitorResource {
                 if ($names -contains 'displayName'  -and $item.displayName)  { $itemName = [string]$item.displayName }
                 if ($names -contains 'data')         { $itemData = $item.data }
                 elseif ($names -contains 'properties') { $itemData = $item.properties }
+                if ($names -contains 'resourceVersion') { $itemVersion = $item.resourceVersion }
             }
 
             if (-not $itemType) { return $null }
@@ -192,11 +206,14 @@ function ConvertTo-UTCMMonitorResource {
                 else               { $resourceDisplayName = $itemType }
             }
 
-            return @{
+            $resource = @{
                 displayName  = $resourceDisplayName
                 resourceType = $itemType
                 properties   = $propsHash
             }
+            if ($null -ne $itemVersion) { $resource.resourceVersion = $itemVersion }
+            elseif ($itemType -in $knownPreviewTypes) { $resource.resourceVersion = 1 }
+            return $resource
         }
 
         # If invoked with -SnapshotId, fetch items now and process them in begin {}
@@ -204,11 +221,10 @@ function ConvertTo-UTCMMonitorResource {
             if (-not (Get-Command -Name Get-UTCMSnapshot -ErrorAction SilentlyContinue)) {
                 throw "Get-UTCMSnapshot is not available; cannot resolve -SnapshotId."
             }
-            $snap = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeItems
-            $items = $null
-            if ($snap -and ($snap.PSObject.Properties.Name -contains 'configurationItems')) {
-                $items = $snap.configurationItems
-            }
+            $snap = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeItems -ApiVersion $ApiVersion
+            if ($null -eq $snap) { throw "Snapshot '$SnapshotId' was not found." }
+            Assert-UTCMMonitorSnapshot -Snapshot $snap -RequireStatus
+            $items = Get-UTCMObjectField $snap @('configurationItems')
             if (-not $items) {
                 Write-Verbose "Snapshot '$SnapshotId' returned no configurationItems."
                 return
@@ -225,13 +241,16 @@ function ConvertTo-UTCMMonitorResource {
         if ($null -eq $InputObject) { return }
 
         # If we were handed a snapshot object, unwrap its configurationItems.
-        $hasConfigItems = $false
-        try {
-            $hasConfigItems = ($InputObject.PSObject.Properties.Name -contains 'configurationItems')
-        } catch { $hasConfigItems = $false }
+        $hasConfigItems = if ($InputObject -is [System.Collections.IDictionary]) {
+            $InputObject.Contains('configurationItems')
+        } else {
+            $null -ne $InputObject.PSObject.Properties['configurationItems']
+        }
 
-        if ($hasConfigItems -and $InputObject.configurationItems) {
-            foreach ($it in $InputObject.configurationItems) {
+        if ($hasConfigItems) {
+            Assert-UTCMMonitorSnapshot -Snapshot $InputObject
+            $items = Get-UTCMObjectField $InputObject @('configurationItems')
+            foreach ($it in $items) {
                 $emit = & $convertItem $it
                 if ($null -ne $emit) { $emit }
             }

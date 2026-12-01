@@ -1,6 +1,32 @@
 {
   "schemaVersion": "1.0",
   "presets": {
+    "AgentPreview": [
+      "microsoft.agent.allowedagenttypes",
+      "microsoft.agent.sharing",
+      "microsoft.agent.useraccess"
+    ],
+    "CopilotPreview": [
+      "microsoft.copilot.allowconnectedofficeexperiences",
+      "microsoft.copilot.allowfeedback",
+      "microsoft.copilot.allowfileupload",
+      "microsoft.copilot.allowinadmincenters",
+      "microsoft.copilot.allowlogsinfeedback",
+      "microsoft.copilot.allowofficeexperiencesanalyzingcontent",
+      "microsoft.copilot.allowoptionalconnectedexperiences",
+      "microsoft.copilot.allowwebsearch",
+      "microsoft.copilot.blockaccesstocamerasharing",
+      "microsoft.copilot.blockaccesstoopenfiles",
+      "microsoft.copilot.blockaccesstoscreensharing",
+      "microsoft.copilot.copilotchatpinning",
+      "microsoft.copilot.copilotchatsidepane",
+      "microsoft.copilot.copilotpagesnotebooks",
+      "microsoft.copilot.frontier",
+      "microsoft.copilot.harmfulcontentprotections",
+      "microsoft.copilot.imagegeneration",
+      "microsoft.copilot.multipleaccountaccess",
+      "microsoft.copilot.powerpointdesigner"
+    ],
     "ExchangeCore": [
       "microsoft.exchange.sharedmailbox",
       "microsoft.exchange.transportrule"

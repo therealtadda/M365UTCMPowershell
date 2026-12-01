@@ -76,4 +76,41 @@ Describe "Get-UTCMDrift" {
         $r = Get-UTCMDrift -Top 1
         $r.Count | Should -Be 1
     }
+
+    It "Retrieves a single drift by ID with optional tenant information" {
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; monitorId = 'm'; tenantId = 't'; status = 'active' }
+        }
+        $result = Get-UTCMDrift -DriftId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -IncludeTenant
+        $result.tenantId | Should -Be 't'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '/configurationDrifts/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\?'
+        }
+    }
+
+    It "Routes an individual drift read to beta when requested" {
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; status = 'active' }
+        }
+        Get-UTCMDrift -DriftId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '^/beta/admin/configurationManagement/configurationDrifts/'
+        }
+    }
+
+    It "Requests newest-first pages and stops after Top items" {
+        $script:driftPage = 0
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {
+            $script:driftPage++
+            @{
+                value = @(@{ id = "d$script:driftPage"; firstReportedDateTime = "2026-03-0$(4 - $script:driftPage)T00:00:00Z" })
+                '@odata.nextLink' = '/v1.0/next'
+            }
+        }
+        @(Get-UTCMDrift -Top 2).Count | Should -Be 2
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 2 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            [uri]::UnescapeDataString($Uri) -match '\$orderby=firstReportedDateTime desc' -and $Uri -match '\$top=2'
+        }
+    }
 }

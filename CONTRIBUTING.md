@@ -46,21 +46,21 @@ Install-Module Pester -Scope CurrentUser
 # For static analysis
 Install-Module PSScriptAnalyzer -Scope CurrentUser
 
-# For manual/real Graph testing (CI runs mocked tests)
-Install-Module Microsoft.Graph -Scope CurrentUser
+# Required for importing the module; individual setup commands also use Graph SDK submodules.
+Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
 \`\`\`
 
 ### Local Module Import
-From the repository root (where `UTCM.Tools.psd1` lives):
+From the repository root:
 \`\`\`powershell
-Import-Module .\UTCM.Tools.psd1 -Force
+Import-Module .\UTCM.Tools\UTCM.Tools.psd1 -Force
 Get-Command -Module UTCM.Tools
 \`\`\`
 
 If you’re iterating often:
 \`\`\`powershell
 Remove-Module UTCM.Tools -Force -ErrorAction SilentlyContinue
-Import-Module .\UTCM.Tools.psd1 -Force
+Import-Module .\UTCM.Tools\UTCM.Tools.psd1 -Force
 \`\`\`
 
 ---
@@ -77,8 +77,8 @@ Import-Module .\UTCM.Tools.psd1 -Force
 ## Coding Standards
 - **PowerShell 7+**, **approved verbs** (`Get-`, `New-`, `Compare-`, `Export-`, etc.)
 - Public vs Private separation:
-  - `Public\*.ps1` → exported cmdlets
-  - `Private\*.ps1` → internal helpers
+  - `UTCM.Tools\Public\*.ps1` → exported cmdlets
+  - `UTCM.Tools\Private\*.ps1` → internal helpers
 - Use **Set-StrictMode -Version Latest** (already in `.psm1`)
 - Validate inputs at **bind time** (e.g., `ValidateScript` for GUIDs, `ValidateRange` for numbers)
 - Prefer **pure functions**, minimal side effects
@@ -91,16 +91,14 @@ Import-Module .\UTCM.Tools.psd1 -Force
 
 ## Tests
 - The project uses **Pester 5** with **module-scoped mocks**.
-- Tests live under `.\Tests\*.Tests.ps1`.
-- CI runs:
-  - **PSScriptAnalyzer** (lint)
-  - **Pester** (unit tests with mocks)
-  - Uploads test results as artifacts
+- Tests live under `.\UTCM.Tools\Tests\*.Tests.ps1`.
+- Run **PSScriptAnalyzer** locally for lint and **Pester** for mocked unit tests.
 
 ### Run Tests Locally
 \`\`\`powershell
-Import-Module .\UTCM.Tools.psd1 -Force
-Invoke-Pester -Path .\Tests -CI
+Import-Module .\UTCM.Tools\UTCM.Tools.psd1 -Force
+Invoke-Pester -Path .\UTCM.Tools\Tests -CI
+Invoke-ScriptAnalyzer -Path .\UTCM.Tools -Recurse
 \`\`\`
 
 > Tests must **not** require real Graph connectivity. Mock `Invoke-GraphRequestWithRetry`, `Ensure-GraphConnection`, etc.

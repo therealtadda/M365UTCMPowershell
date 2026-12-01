@@ -12,15 +12,27 @@ It enables:
 - Self-contained, accessible **HTML drift reports** (search, filters, paging, baseline-vs-current property comparison) and **CSV** exports
 - Exporting snapshots to **JSON**, **CSV**, and a searchable, filterable **HTML** report
 - **Snapshot lifecycle management** including creation, listing, and deletion
+- Explicitly opted-in **beta** Agent/Copilot resources and versioned configuration templates
 - Automation-friendly behavior with **bind-time validation**, **retry logic**, and **Pester tests**
 
-> Configuration apply/restore is not exposed by the UTCM API used by this module. The module provides snapshot, compare, monitor, and report workflows.
-> This module focuses solely on **read**, **compare**, and **report** workflows.
+> Microsoft Graph also documents preview drift remediation and `applyOnce` monitors.
+> This module does not implement those workload-changing capabilities.
 
-> **v2.0 safety change:** comparisons require `succeeded` snapshots by default. A
+> **Safety:** comparisons require `succeeded` snapshots by default. A
 > `partiallySuccessful` baseline is rejected before creating a current-state job.
 > `-AllowPartialComparison` is an explicit investigation-only override, not a safe
-> unattended mode. Partial results retain warnings and extraction diagnostics.
+> unattended mode. Monitor and template baselines cannot use unsuccessful snapshots.
+> Partial results retain warnings and extraction diagnostics.
+
+> **BREAKING CHANGE in v3.0.0 — Graph writes now require an SDK retry setting.**
+> Before any UTCM command creates, updates, or deletes a resource, run
+> `Set-MgRequestContext -MaxRetry 0` in the same PowerShell process and Graph session.
+> Without it, writes fail before being sent. This is required because the Graph SDK may
+> replay a write after an ambiguous failure. UTCM still retries explicit HTTP 429
+> throttling responses; it does not retry other write failures, whose outcome may be
+> unknown. Inspect service state before deciding whether to retry. This process-wide
+> setting also affects other Graph SDK calls in the process. Direct SDK setup calls are
+> not guarded by UTCM.Tools. See [Safe Graph writes](#safe-graph-writes) for details.
 
 ---
 
@@ -53,6 +65,33 @@ with reconnect guidance; the module does not silently switch accounts, tenants, 
 An existing read/write scope satisfies the corresponding read scope. App-only and caller-supplied
 token connections are retained; Microsoft Graph enforces their permissions. Reusing an existing
 connection does not reduce its privileges: disconnect privileged setup sessions when finished.
+
+### Safe Graph writes
+
+**Migration required for v3.0.0:** after connecting to Graph and before running any UTCM
+command that creates, updates, or deletes a resource, disable the Graph PowerShell SDK's
+automatic retries in the current process:
+
+```powershell
+# Run once in each PowerShell process, after connecting to Graph.
+Set-MgRequestContext -MaxRetry 0
+```
+
+This is a **breaking runtime behavior change**: without the setting, UTCM writes fail
+before the request is sent. The module checks the SDK setting before each write; changing
+it once in another terminal or process does not satisfy the check. Reads do not require
+this migration and retain transient-error retries.
+
+The shared helper retries explicit HTTP 429 responses, respecting `Retry-After` where
+available. It does **not** retry other write failures, including timeouts and server
+errors, because the service may already have applied the request. Check the monitor,
+snapshot, or template state before retrying after such an error.
+
+`Set-MgRequestContext` changes retry behavior for **all Microsoft Graph SDK traffic in
+the current process**, not just UTCM. Keep it at zero while running UTCM writes; avoid
+concurrent code changing the setting during a request. The check cannot eliminate that
+process-wide race. Setup commands that call the SDK directly do not use the shared
+helper and are not protected by this write guard.
 
 ### UTCM Service Principal Permissions
 
@@ -132,9 +171,9 @@ Import-Module UTCM.Tools -Force
 Get-Command -Module UTCM.Tools
 ```
 
-Expected: 20 exported functions.
+Expected: 28 exported functions.
 
-All 20 functions include full comment-based help:
+The exported functions include comment-based help:
 
 ```powershell
 Get-Help New-UTCMSnapshot -Full
@@ -150,11 +189,19 @@ UTCM.Tools/
 +-- UTCM.Tools.psd1            # Module manifest
 +-- UTCM.Tools.psm1            # Root module (strict mode + loader)
 |
-+-- Public/                    # Exported functions (20)
++-- Public/                    # Exported functions (28)
 |   +-- Enable-UTCM.ps1
 |   +-- Grant-UTCMWorkloadAccess.ps1
 |   +-- Initialize-UTCM.ps1
 |   +-- Test-UTCMSetup.ps1
+|   +-- Get-UTCMCapacityEstimate.ps1
+|   +-- Get-UTCMTemplate.ps1
+|   +-- Get-UTCMTemplateVersion.ps1
+|   +-- New-UTCMTemplate.ps1
+|   +-- New-UTCMTemplateVersion.ps1
+|   +-- Update-UTCMTemplate.ps1
+|   +-- Remove-UTCMTemplate.ps1
+|   +-- Remove-UTCMTemplateVersion.ps1
 |   +-- Get-UTCMAvailableSnapshot.ps1
 |   +-- New-UTCMSnapshot.ps1
 |   +-- Get-UTCMSnapshot.ps1
@@ -221,6 +268,8 @@ Initialize-UTCM -Workloads Entra,Exchange,Intune,SecurityAndCompliance,Teams
 # 2. End the privileged setup session and connect for normal UTCM operations
 Disconnect-MgGraph
 Connect-MgGraph -Scopes "ConfigurationMonitoring.ReadWrite.All"
+# Required by v3.0.0 before UTCM writes.
+Set-MgRequestContext -MaxRetry 0
 
 # 3. Create a baseline snapshot
 $snap = New-UTCMSnapshot -DisplayName "Baseline March 2026"
@@ -295,11 +344,33 @@ operation once. The default workload set remains all five workloads; select a su
 
 ### `Test-UTCMSetup`
 
-Validates the UTCM service principal: shows app-role assignments and directory roles.
+Inspects the UTCM service principal's app-role assignments and directory roles, and
+checks the documented M365 Admin Services service principal prerequisite. It does not
+provision either principal.
 
 ```powershell
 Test-UTCMSetup
+Test-UTCMSetup -IncludePreview  # also inspect the Agent/Copilot read application permission
 ```
+
+---
+
+### `Get-UTCMCapacityEstimate`
+
+Estimates are based on **caller-supplied counts**, not queried tenant usage. Microsoft's
+documented P1/P2 basic allowances include 30 monitors, 800 resource evaluations per day,
+20,000 extracted resources per month, 12 visible snapshot jobs, and seven-day snapshot
+retention. Entra ID Governance licenses can add daily evaluation and monthly extraction
+capacity, so the basic resource limits are not universal tenant limits. Count resource
+**instances**, not requested resource types.
+
+```powershell
+Get-UTCMCapacityEstimate -MonitorResourceCount 20,30 -ExistingSnapshotJobCount 11 `
+  -ExtractedThisMonth 1000 -PlannedExtractionCount 200
+```
+
+Four daily evaluation cycles are assumed by default for the documented six-hour
+schedule. No snapshot job is deleted automatically.
 
 ---
 
@@ -314,19 +385,28 @@ Creates a new UTCM snapshot. Resources can be specified explicitly or via a name
 | `-DisplayName` | Auto-generated | Friendly name (alphanumeric + spaces only) |
 | `-Description` | `"Baseline snapshot"` | Description |
 | `-PollingIntervalSeconds` | `10` | Poll interval during job execution |
+| `-NoWait` | off | Return the submitted job without polling |
+| `-TimeoutSeconds` | no timeout | Maximum wait between polls |
+| `-ApiVersion` | `v1.0` | Use `beta` only for an explicitly opted-in preview operation |
 
 ```powershell
 New-UTCMSnapshot
 New-UTCMSnapshot -Preset ExchangeCore
 New-UTCMSnapshot -Resources 'microsoft.exchange.sharedmailbox','microsoft.exchange.transportrule'
 New-UTCMSnapshot -DisplayName "Pre Change Audit 20260313"
+$job = New-UTCMSnapshot -Preset ExchangeCore -NoWait
+New-UTCMSnapshot -Preset ExchangeCore -TimeoutSeconds 300
 ```
+
+Timeouts report the job ID and last observed status; they do not cancel the job or
+interrupt an in-flight Graph request. Review existing jobs before retrying.
 
 > **DisplayName constraint:** The UTCM API allows only letters, numbers, and spaces.
 > Any special characters are automatically stripped before submission.
 
 Available presets: `ExchangeCore`, `EntraCore`, `TeamsCore`, `IntuneCore`, `SecCompCore`,
-`TenantCore`, `TeamsCore+Voice`, `IntuneCore+Roles`, `SecurityCore`, `AllSupported`.
+`TenantCore`, `TeamsCore+Voice`, `IntuneCore+Roles`, `SecurityCore`, `AllSupported`,
+`AgentPreview`, and `CopilotPreview`. The preview presets require `-ApiVersion beta`.
 
 **All-supported snapshots (v1.5.0):** `AllSupported` is an explicit opt-in to the **244
 resource types** in the reviewed snapshot catalogue: Entra 36, Exchange 66, Intune 67,
@@ -393,6 +473,7 @@ Get-UTCMSnapshot -SnapshotId <GUID> -IncludeItems -AsJson
 **Item normalization:** `-IncludeItems` handles both UTCM payload shapes and returns a
 consistent `configurationItems` array where each item has `id`, `displayName`, `type`, and
 `data`. The original payload is also attached as `rawConfiguration` for power users.
+When present, `resourceVersion` is preserved on the normalized item.
 
 | Raw payload field | Normalized to |
 |---|---|
@@ -412,6 +493,7 @@ Get-UTCMPreset                          # list all preset names
 Get-UTCMPreset -Name ExchangeCore       # show resources in preset
 Get-UTCMPreset -Name TenantCore -Raw    # raw string array
 Get-UTCMPreset -Name AllSupported -Raw  # comprehensive reviewed snapshot catalogue
+Get-UTCMPreset -Name AgentPreview -Raw
 ```
 
 Preset precedence remains **built-in defaults → shipped JSON → machine override → user override**.
@@ -446,7 +528,17 @@ Compare-UTCMConfiguration -BaselineSnapshotId <GUID>
 # Investigation only: explicitly accept incomplete extraction, with warnings
 Compare-UTCMConfiguration -BaselineSnapshotId <GUID> -CompareSnapshotId <GUID> `
   -AllowPartialComparison
+
+# Compare durable metadata bundles, including after service jobs expire
+Compare-UTCMConfiguration -BaselinePath .\exports\Snapshot-<GUID>.bundle.json `
+  -ComparePath .\exports\Snapshot-<OTHER_GUID>.bundle.json
 ```
+
+Archive comparisons require succeeded jobs, known matching tenant IDs, and identical
+original requested resource scopes. `-AllowPartialComparison` cannot override those
+requirements. An archive compared to current state must match the connected tenant
+before a new job is created. JSON object keys are normalized recursively; array order,
+scalar values and case-sensitive differences remain significant.
 
 Default current-state scope comes from the baseline job's original **`resources` request
 list**, not just the types that returned instances. Previously empty types are included,
@@ -476,6 +568,9 @@ Downloads and exports a snapshot to JSON, CSV, and/or HTML (all three by default
 | `-Path` | *(mandatory)* | Output directory |
 | `-Format` | `JSON,CSV,HTML` | Which formats to write |
 | `-Raw` | — | Write full JSON payload instead of just `configurationItems` |
+| `-IncludeMetadata` | — | Also write a durable snapshot bundle containing job metadata and normalized items |
+| `-TimeoutSeconds` | no timeout | Maximum wait between polls for a pending job |
+| `-ApiVersion` | `v1.0` | Route job reads through `beta` when explicitly requested |
 | `-SplitByResourceType` | — | One JSON file per resource under `{workload}/{type}/` (ignores `-Format`) |
 | `-Overwrite` | — | Overwrite existing files |
 
@@ -485,6 +580,9 @@ Export-UTCMSnapshot -Snapshot $snap -Path .\exports
 
 # JSON only
 Export-UTCMSnapshot -Snapshot $snap -Path .\exports -Format JSON
+
+# Include the original requested scope and tenant for later archive comparisons
+Export-UTCMSnapshot -Snapshot $snap -Path .\exports -Format JSON -IncludeMetadata
 
 # CSV + HTML
 Export-UTCMSnapshot -Snapshot $snap -Path .\exports -Format CSV,HTML
@@ -514,6 +612,9 @@ and is not added to the returned snapshot-file path list. Use `-Overwrite` to re
 existing diagnostics file. Treat diagnostics as confidential tenant data too.
 Empty snapshots write valid `[]` JSON and a header-only CSV, rather than empty/invalid data
 files; `-Raw` preserves top-level array shape, including zero or one resource.
+The additional `Snapshot-{jobId}.bundle.json` contains sensitive tenant configuration
+and metadata; protect it like the original export. A bundle from a partial job can be
+retained for investigation but cannot be used for archive comparison.
 
 ---
 
@@ -633,6 +734,8 @@ you can pick a different resource scope for the comparison.
 | `-ExportJson` | — | Export baseline snapshot to JSON |
 | `-OutputPath` | `.\` | Output directory |
 | `-NoPrompt` | — | Non-interactive (CI-friendly) |
+| `-TimeoutSeconds` | no timeout | Maximum wait for each newly created or exported job |
+| `-ApiVersion` | `v1.0` | Explicitly use `beta` for every service operation in the workflow |
 
 ```powershell
 # Interactive: select baseline, choose preset for comparison
@@ -676,8 +779,9 @@ Deletes a snapshot job and its associated artifact.
 ```powershell
 Remove-UTCMSnapshot -SnapshotId <GUID>
 
-# Delete all failed snapshots
-Get-UTCMAvailableSnapshot -Status failed | ForEach-Object { Remove-UTCMSnapshot -SnapshotId $_.id }
+# Review failed jobs, then preview deletion of an explicitly selected job
+Get-UTCMAvailableSnapshot -Status failed
+Remove-UTCMSnapshot -SnapshotId <GUID> -WhatIf
 ```
 
 > Requires `ConfigurationMonitoring.ReadWrite.All`. Has `ConfirmImpact = 'High'`; use `-Confirm:$false` to suppress.
@@ -693,10 +797,12 @@ about which properties drifted from their desired baseline values, including `cu
 | Parameter | Default | Description |
 |---|---|---|
 | `-MonitorId` | — | Filter drifts to a specific monitor GUID |
+| `-DriftId` | — | Retrieve one drift by ID instead of listing |
 | `-Status` | — | `active` or `fixed` |
 | `-ResourceType` | — | Filter by resource type (e.g., `microsoft.exchange.accepteddomain`) |
 | `-Top` | — | Limit to N most recent drifts |
 | `-IncludeDetails` | — | Include `driftedProperties` and `resourceInstanceIdentifier` |
+| `-IncludeTenant` | — | Include `tenantId` in the default output |
 | `-AsJson` | — | Return as JSON string |
 
 ```powershell
@@ -724,12 +830,14 @@ Get-UTCMDrift -ResourceType 'microsoft.exchange.accepteddomain' -IncludeDetails
 Creates a **configuration monitor** that runs automatically every 6 hours to detect drift
 from a defined baseline. Monitors are triggered at fixed GMT times: 6 AM, 12 PM, 6 PM, 12 AM.
 
-The baseline can be supplied two ways:
+The baseline can be supplied three ways:
 
 - **`-BaselineResources`** — explicit hashtables (`FromResources` parameter set).
 - **`-SnapshotId`** — reuse an existing UTCM snapshot as the desired state
   (`FromSnapshot` parameter set). Internally calls `Get-UTCMSnapshot -IncludeItems`
-  and pipes the items through `ConvertTo-UTCMMonitorResource`.
+  and pipes the items through `ConvertTo-UTCMMonitorResource`. The job must have succeeded.
+- **`-TemplateId` and `-TemplateVersion`** — use a pinned preview template version
+  with `-ApiVersion beta`, instead of an inline baseline.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -783,6 +891,8 @@ New-UTCMMonitor -DisplayName 'Domain Monitor' `
 
 > The monitor's baseline defines the **desired state** for each property. When the API
 > detects a property has a different value, it records a drift. Use `Get-UTCMDrift` to view.
+> Updating a monitor's baseline deletes its previously generated monitoring results and
+> detected drifts; export any needed history before updating.
 
 ---
 
@@ -824,6 +934,11 @@ Each emitted hashtable has the exact shape `New-UTCMMonitor -BaselineResources` 
 }
 ```
 
+`resourceVersion` is also retained when supplied. For the reviewed beta Agent/Copilot
+types, missing versions are filled as `1`; future unreviewed types are not assigned an
+assumed version. Individual items and statusless aggregate snapshots cannot establish
+source completeness; statusless aggregates produce a warning.
+
 ---
 
 ### `Get-UTCMMonitor`
@@ -836,6 +951,7 @@ Get-UTCMMonitor
 
 # Get a specific monitor with its baseline
 Get-UTCMMonitor -MonitorId <GUID> -IncludeBaseline
+Get-UTCMMonitor -MonitorId <GUID> -IncludeTemplate -ApiVersion beta
 
 # Active monitors as JSON
 Get-UTCMMonitor -Status active -AsJson
@@ -850,10 +966,12 @@ Retrieves the history of monitor runs, including drift counts, run status, and e
 | Parameter | Default | Description |
 |---|---|---|
 | `-MonitorId` | — | Filter to a specific monitor GUID |
+| `-ResultId` | — | Retrieve one monitoring result by ID instead of listing |
 | `-RunStatus` | — | `successful`, `partiallySuccessful`, or `failed` |
 | `-Since` | — | Only results after this datetime (UTC) |
 | `-Top` | — | Limit to N most recent results |
 | `-IncludeDetails` | — | Include `errorDetails` |
+| `-IncludeTenant` | — | Include `tenantId` in the default output |
 | `-AsJson` | — | Return as JSON string |
 
 ```powershell
@@ -866,6 +984,54 @@ Get-UTCMMonitoringResult -RunStatus failed -Since (Get-Date).AddDays(-7) -Includ
 # Results for a specific monitor
 Get-UTCMMonitoringResult -MonitorId <GUID> -Top 10
 ```
+
+---
+
+## Beta Agent, Copilot, and templates
+
+Graph `v1.0` remains the default. Pass `-ApiVersion beta` on each preview operation;
+the module does not change a global Graph endpoint. Beta APIs can change and are not
+supported by Microsoft for production applications.
+
+`AgentPreview` contains the three documented Agent types. `CopilotPreview` contains
+19 nondeprecated Copilot types; the deprecated video-generation setting is not included.
+Neither is part of the existing 244-type `AllSupported` GA preset. The TCM service
+principal needs the **Microsoft Graph `CopilotPolicySettings.Read` application
+permission** for these snapshots and monitors; `Grant-UTCMWorkloadAccess` does not
+grant it. Use [Microsoft's authentication guidance](https://learn.microsoft.com/en-us/graph/utcm-authentication-setup)
+and verify with `Test-UTCMSetup -IncludePreview`. Copilot settings configured in
+group-level Office Cloud Policy Service policies fail for TCM; this restriction does
+not apply to Agent settings.
+
+Copilot baseline `properties.value` values are strings, with allowed values varying by
+setting. Agent resources instead use the documented nested `properties.valueObject`.
+See Microsoft's [Copilot](https://learn.microsoft.com/en-us/graph/utcm-copilot-resources)
+and [Agent](https://learn.microsoft.com/en-us/graph/utcm-agent-resources) resource guides
+for the supported fields and values.
+
+```powershell
+# Explicit preview opt-in; use the same version throughout the workflow.
+$snap = New-UTCMSnapshot -Preset AgentPreview -ApiVersion beta
+$resources = @(ConvertTo-UTCMMonitorResource -SnapshotId $snap.id -ApiVersion beta)
+
+# Create and inspect an immutable template version, then explicitly pin a monitor.
+$template = New-UTCMTemplate -DisplayName 'Agent baseline' -BaselineResources $resources -ApiVersion beta
+Get-UTCMTemplate -TemplateId $template.id -IncludeBaseline -ApiVersion beta
+Get-UTCMTemplateVersion -TemplateId $template.id -ApiVersion beta
+New-UTCMMonitor -DisplayName 'Agent monitor' -TemplateId $template.id -TemplateVersion 1 -ApiVersion beta
+
+# Preview a new version or a specific version deletion.
+New-UTCMTemplateVersion -TemplateId $template.id -BaselineDisplayName 'Revised' `
+  -BaselineResources $resources -ApiVersion beta -WhatIf
+Remove-UTCMTemplateVersion -TemplateId $template.id -Version 1 -ApiVersion beta -WhatIf
+```
+
+`Update-UTCMTemplate` renames a template; `Remove-UTCMTemplate` explicitly deletes
+the template and its versions. The service rejects deletion of referenced versions.
+Each template has at most three immutable versions. A monitor remains pinned when a
+new version is created; an explicitly requested `latest` is resolved only at creation.
+No versions are automatically deleted and no existing monitors are rolled forward.
+Beta monitor updates reject `applyOnce` and unknown modes.
 
 ---
 
@@ -884,8 +1050,9 @@ Import-Module UTCM.Tools -Force
 ## Error Handling
 
 - **4xx errors other than 429** fail immediately (no retry) with full response body extraction
-- **429 / 503** retried with exponential backoff respecting `Retry-After` header
-- **Exhausted retries** throw a terminating error, including for 429/503; the final attempt does not sleep again
+- **GET** requests retry 429, 503, and transient errors; explicit 429 write responses are also retried
+- **Other write failures** are not retried automatically: their outcome can be ambiguous, so inspect service state
+- **Exhausted retries** throw a terminating error; the final attempt does not sleep again
 - **Snapshot job failures** dump full job JSON as a warning for diagnosis
 - **`partiallySuccessful`** snapshots return successfully -- use `-IncludeDetails` to inspect per-resource `errorDetails`
 - Bind-time GUID validation on all snapshot ID parameters
@@ -943,6 +1110,8 @@ CSV protection parity using only Node's built-in modules; that check is skipped 
 Generated `testResults.xml` and `TestResults/` are ignored. Publishing stages only the module manifest,
 root module, top-level Public/Private `.ps1` files (excluding test scripts), and the two shipped preset
 JSON files, rather than copying arbitrary files from the module directory.
+`.\Publish.ps1 -WhatIf` stages and checks the package without an API key or installing
+missing dependencies; it warns if an unavailable validation tool prevents a check.
 
 ---
 
