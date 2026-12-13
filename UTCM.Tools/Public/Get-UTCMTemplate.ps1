@@ -3,6 +3,8 @@ function Get-UTCMTemplate {
     .SYNOPSIS
         Lists or retrieves preview configuration templates.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Reads beta templates, optionally expanding versions and their baselines.
         Beta APIs are subject to change and require an explicit -ApiVersion beta.
     .PARAMETER TemplateId

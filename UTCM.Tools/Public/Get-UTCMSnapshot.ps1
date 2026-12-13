@@ -4,6 +4,8 @@ function Get-UTCMSnapshot {
         Retrieves a UTCM snapshot job by ID.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Fetches snapshot job metadata from
         GET /v1.0/admin/configurationManagement/configurationSnapshotJobs/{id}.
         Optionally includes errorDetails/resourceLocation (-IncludeDetails) or downloads

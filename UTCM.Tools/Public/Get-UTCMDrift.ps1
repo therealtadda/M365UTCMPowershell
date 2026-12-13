@@ -4,6 +4,8 @@ function Get-UTCMDrift {
         Retrieves configuration drifts from the UTCM API.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Queries GET /{apiVersion}/admin/configurationManagement/configurationDrifts for
         server-side property-level drift data. Returns granular information about
         which properties drifted, their current vs. desired values, and the drift status.

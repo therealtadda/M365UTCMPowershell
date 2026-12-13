@@ -4,6 +4,8 @@ function Export-UTCMSnapshot {
         Download and export a completed UTCM snapshot to disk in JSON, CSV, and/or HTML format.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Accepts either a configurationSnapshotJob object (as returned by New-UTCMSnapshot) or a job Id (GUID).
         If the job isn't completed yet, this function polls until a terminal status is reached.
         It then downloads from job.resourceLocation and writes the requested formats.

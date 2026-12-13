@@ -66,6 +66,40 @@ An existing read/write scope satisfies the corresponding read scope. App-only an
 token connections are retained; Microsoft Graph enforces their permissions. Reusing an existing
 connection does not reduce its privileges: disconnect privileged setup sessions when finished.
 
+### Session sign-in preferences
+
+Set preferences once for this imported `UTCM.Tools` module instance:
+
+```powershell
+Set-UTCMAuthenticationPreference -TenantId $tenantId `
+    -GraphAuthentication DeviceCode -ExchangeAuthentication DeviceCode
+Get-UTCMAuthenticationPreference
+Get-UTCMMonitor
+
+# Reset only the Graph tenant, or restore all defaults:
+Set-UTCMAuthenticationPreference -ClearTenantId
+Set-UTCMAuthenticationPreference -Reset
+```
+
+Each Graph-backed command requests its own scopes. A preferred Graph tenant directs
+new sign-ins and is checked against existing connections. A mismatch or missing
+scope stops the command; the module never silently switches accounts or reconnects.
+To change tenant or permissions, disconnect and reconnect explicitly. App-only and
+caller-supplied-token sessions are retained and checked for the preferred tenant;
+Graph enforces their permissions.
+
+The separate Graph and Exchange method values are `Default` and `DeviceCode`.
+`Default` keeps Graph interactive/WAM-capable sign-in and Exchange's interactive-first,
+device-code fallback. `DeviceCode` explicitly selects that method for a new connection;
+tenant policy or Conditional Access may block it. Explicit command options override
+preferences for that call, including `-UseDeviceCode:$false` and
+`-ExchangeUseDeviceCode:$false`; they do not change the stored preference.
+
+Preferences do not sign in or change existing sessions. They reset when UTCM.Tools
+is reloaded, including `Import-Module -Force`; the independently managed SDK
+connection may remain active. Exchange's preference changes its sign-in method only:
+it **does not verify that Exchange and Graph target the same tenant**.
+
 ### Safe Graph writes
 
 **Migration required for v3.0.0:** after connecting to Graph and before running any UTCM
@@ -189,7 +223,10 @@ UTCM.Tools/
 +-- UTCM.Tools.psd1            # Module manifest
 +-- UTCM.Tools.psm1            # Root module (strict mode + loader)
 |
-+-- Public/                    # Exported functions (28)
++-- Public/                    # Exported functions (31)
+|   +-- Get-UTCMAuthenticationPreference.ps1
+|   +-- Set-UTCMAuthenticationPreference.ps1
+|   +-- Connect-UTCMGraph.ps1
 |   +-- Enable-UTCM.ps1
 |   +-- Grant-UTCMWorkloadAccess.ps1
 |   +-- Initialize-UTCM.ps1
@@ -282,6 +319,32 @@ Get-UTCMTenantDriftReport -SnapshotId $snap.id -CompareToCurrent -Dashboard -Out
 
 ## Command Reference
 
+### `Connect-UTCMGraph`
+
+Connects explicitly for subsequent UTCM commands. New connections are process-scoped;
+existing connections are reused and never silently replaced. Supply the minimum scopes
+needed for the operations you intend to run:
+
+```powershell
+# Read snapshots, monitors, or drift
+Connect-UTCMGraph -TenantId $tenantId -Scopes 'ConfigurationMonitoring.Read.All' -UseDeviceCode
+
+# Create or change UTCM snapshots, monitors, or templates
+Connect-UTCMGraph -TenantId $tenantId -Scopes 'ConfigurationMonitoring.ReadWrite.All' -UseDeviceCode
+
+# Initialize Entra, Exchange, or Intune workload access
+Connect-UTCMGraph -TenantId $tenantId -Scopes 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All' -UseDeviceCode
+
+# For Teams setup, also include RoleManagement.ReadWrite.Directory
+```
+
+Omit `-UseDeviceCode` for the default interactive sign-in, which uses WAM where
+supported. A session created for `Test-UTCMSetup` may lack scopes needed by other
+commands; reconnect explicitly with the necessary scopes instead of assuming they
+will be added. Tenant policy and Conditional Access may block device-code sign-in.
+
+---
+
 ### `Enable-UTCM`
 
 Ensures the Microsoft-owned UTCM service principal exists in your tenant (idempotent).
@@ -315,10 +378,19 @@ Grant-UTCMWorkloadAccess -Workloads Entra,Exchange
 
 # Exchange requires ExchangeOnlineManagement -- will prompt for EXO auth
 Grant-UTCMWorkloadAccess -Workloads Exchange
+
+# Explicitly select device code for a new Exchange connection
+Grant-UTCMWorkloadAccess -Workloads Exchange -ExchangeUseDeviceCode
 ```
 
 > **Note:** Exchange and S&C workloads require `ExchangeOnlineManagement` module.
 > The function connects to EXO automatically (WAM first, device-code fallback).
+> `-ExchangeUseDeviceCode` requires `Get-ConnectionInformation` (ExchangeOnlineManagement
+> 3.0.0 or later) and PowerShell 7.0.3 or later for a new device-code sign-in. It
+> reuses a single existing unprefixed Exchange session without checking its tenant.
+> Neither path verifies that Graph and Exchange target the same tenant. Confirm
+> the intended sessions yourself: setup may make Graph changes before Exchange
+> authentication or role assignment fails.
 
 ---
 
@@ -331,6 +403,9 @@ Initialize-UTCM -Workloads Entra,Exchange,Intune,SecurityAndCompliance,Teams
 
 # Offline preview: no Graph/Exchange connection or tenant changes
 Initialize-UTCM -Workloads Entra,Teams -WhatIf
+
+# Explicit Exchange device-code sign-in
+Initialize-UTCM -Workloads Exchange -ExchangeUseDeviceCode
 
 # Explicitly approved unattended setup
 Initialize-UTCM -Workloads Entra -Confirm:$false
@@ -351,7 +426,19 @@ provision either principal.
 ```powershell
 Test-UTCMSetup
 Test-UTCMSetup -IncludePreview  # also inspect the Agent/Copilot read application permission
+# Optional tenant-directed interactive sign-in (WAM where supported)
+Test-UTCMSetup -TenantId $tenantId
+# Explicit alternative for accounts that cannot sign in through WAM
+Test-UTCMSetup -TenantId $tenantId -UseDeviceCode
 ```
+
+`-TenantId` accepts a nonempty directory tenant GUID and validates both existing and new
+Graph contexts before diagnostic queries. `-UseDeviceCode` only selects how a **missing**
+connection is established; it never replaces an existing connection or retries another
+flow automatically. New connections created with either option are process-scoped.
+Existing delegated connections must still have `Directory.Read.All` and `Application.Read.All`
+(or permissions that imply them). Explicit options override session preferences for
+this call; without options or preferences, sign-in behavior is unchanged.
 
 ---
 
@@ -1080,14 +1167,47 @@ Common per-resource failures:
 - **"cmdlet not recognized"** -- missing EXO RBAC roles (run `Grant-UTCMWorkloadAccess -Workloads SecurityAndCompliance`)
 - **"DeviceManagementManagedDevices.Read.All"** -- run `Grant-UTCMWorkloadAccess -Workloads Intune`
 
-### EXO connection fails with WAM broker error
+### Graph WAM reports "account not found" after choosing "Other account"
 
-The module falls back to device-code flow automatically. If both fail, pre-connect:
+`Test-UTCMSetup` uses Microsoft Graph authentication, not Exchange Online. Try
+`Test-UTCMSetup -TenantId $tenantId` with the intended directory tenant GUID.
+Tenant targeting can help direct sign-in, but is not a guaranteed fix for a broker
+or identity-provider failure. The Graph SDK and Windows own the WAM picker;
+`Connect-MgGraph` does not expose a username/login-hint parameter.
+
+To explicitly bypass the picker for a new connection:
 
 ```powershell
-Connect-ExchangeOnline
-Grant-UTCMWorkloadAccess -Workloads Exchange
+# Only if intentionally ending an existing Graph connection:
+# Disconnect-MgGraph
+Test-UTCMSetup -TenantId $tenantId -UseDeviceCode
 ```
+
+Follow the displayed device-code instructions and sign in with the intended work
+account. Tenant policy and Conditional Access can block device-code sign-in; failures
+are reported, not silently retried. A sufficient existing connection is reused even
+with `-UseDeviceCode`. A tenant mismatch stops diagnostics and requires an explicit
+disconnect/reconnect; this module never silently switches an existing account or tenant.
+For other UTCM commands, establish a suitable session first using `Connect-UTCMGraph`
+with the relevant `-Scopes`, tenant GUID, and `-UseDeviceCode`.
+
+Do not change global WAM settings as a workaround: current Graph SDK documentation
+notes that disabling WAM does not affect the default client, and the setting persists.
+See [Microsoft Graph authentication guidance](https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands)
+and [Graph WAM configuration](https://learn.microsoft.com/en-us/powershell/module/microsoft.graph.authentication/set-mggraphoption).
+
+### EXO connection fails with WAM broker error
+
+The module falls back to device-code flow automatically. To select device code
+directly for a new Exchange session:
+
+```powershell
+Grant-UTCMWorkloadAccess -Workloads Exchange -ExchangeUseDeviceCode
+```
+
+Check the Graph and Exchange tenants explicitly before setup; the module does not
+verify that the two connections match. Setup may already have made Graph changes
+if Exchange authentication fails.
 
 ### DisplayName validation error
 
@@ -1140,7 +1260,8 @@ $result.Checks | Format-Table Name, Status, Count
 .\Test-UTCMReadOnly.ps1 -TenantId $tenantId -SnapshotId $existingSnapshotId
 ```
 
-The script imports this checkout's module and checks the tenant and environment before
+The script imports this checkout's module with `-Force`, resetting any module-instance
+sign-in preferences but not disconnecting the Graph session. It checks the tenant and environment before
 each read. A missing connection, tenant/environment mismatch, missing delegated scope,
 or API error terminates validation rather than changing the connection or returning a
 successful summary. Existing app-only and caller-supplied-token sessions are retained;

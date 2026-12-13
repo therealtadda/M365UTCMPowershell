@@ -3,6 +3,7 @@ Import-Module "$PSScriptRoot\..\UTCM.Tools.psd1" -Force
 Describe 'Read-only setup diagnostics' {
     BeforeAll {
         InModuleScope UTCM.Tools {
+            $script:setupConnectionImplementation = ${function:Ensure-GraphConnection}
             $script:diagnosticStubs = @()
             foreach ($name in @('Get-MgServicePrincipal','Get-MgServicePrincipalAppRoleAssignment','Get-MgServicePrincipalMemberOf','New-MgServicePrincipal')) {
                 if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
@@ -43,6 +44,7 @@ Describe 'Read-only setup diagnostics' {
         InModuleScope UTCM.Tools {
             foreach ($name in $script:diagnosticStubs) { Remove-Item -Path "Function:\script:$name" }
             Remove-Variable -Name diagnosticStubs -Scope Script
+            Remove-Variable -Name setupConnectionImplementation -Scope Script
         }
     }
 
@@ -52,6 +54,76 @@ Describe 'Read-only setup diagnostics' {
         $result.M365AdminServicesObjectId | Should -Be 'admin-id'
         $result.CopilotPolicySettingsReadGranted | Should -BeNullOrEmpty
         Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipal -Times 0 -Exactly
+    }
+
+    It 'Forwards explicit tenant and device-code options with the diagnostic scopes' {
+        Test-UTCMSetup -TenantId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -UseDeviceCode | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly -ParameterFilter {
+            $TenantId -eq [guid]'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -and $UseDeviceCode -and
+            $Scopes.Count -eq 2 -and $Scopes -contains 'Directory.Read.All' -and $Scopes -contains 'Application.Read.All'
+        }
+    }
+
+    It 'Forwards an explicitly false device-code option instead of applying the preference' {
+        Set-UTCMAuthenticationPreference -GraphAuthentication DeviceCode
+        Mock -ModuleName UTCM.Tools Ensure-GraphConnection {
+            param($Scopes, [switch]$UseDeviceCode)
+            if (-not $PSBoundParameters.ContainsKey('UseDeviceCode') -or $UseDeviceCode) {
+                throw 'Expected an explicit false device-code switch.'
+            }
+        }
+        try {
+            Test-UTCMSetup -UseDeviceCode:$false | Out-Null
+            Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly
+        } finally {
+            Set-UTCMAuthenticationPreference -Reset
+        }
+    }
+
+    It 'Does not supply authentication overrides by default' {
+        Mock -ModuleName UTCM.Tools Ensure-GraphConnection {
+            if ($PSBoundParameters.ContainsKey('TenantId') -or $PSBoundParameters.ContainsKey('UseDeviceCode')) {
+                throw 'Unexpected authentication override'
+            }
+        }
+        Test-UTCMSetup | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly
+    }
+
+    It 'Rejects an invalid tenant before connection or diagnostic queries: <InvalidTenant>' -ForEach @(
+        @{ InvalidTenant = 'invalid' }, @{ InvalidTenant = '00000000-0000-0000-0000-000000000000' }
+    ) {
+        { Test-UTCMSetup -TenantId $InvalidTenant } | Should -Throw '*TenantId*'
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Get-MgServicePrincipal -Times 0 -Exactly
+    }
+
+    It 'Prevents directory queries for a mismatching tenant on an existing or new connection: <NewConnection>' -ForEach @(
+        @{ NewConnection = $false }, @{ NewConnection = $true }
+    ) {
+        InModuleScope UTCM.Tools -Parameters @{ NewConnection = $NewConnection } {
+            Mock Ensure-GraphConnection {
+                param($Scopes, $TenantId, [switch]$UseDeviceCode)
+                & $script:setupConnectionImplementation @PSBoundParameters
+            }
+            $script:setupTenantContext = if ($NewConnection) { $null } else {
+                [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; AuthType = 'AppOnly' }
+            }
+            Mock Get-MgContext { $script:setupTenantContext }
+            Mock Connect-MgGraph {
+                $script:setupTenantContext = [pscustomobject]@{
+                    TenantId = '11111111-2222-3333-4444-555555555555'; AuthType = 'AppOnly'
+                }
+            }
+            try {
+                { Test-UTCMSetup -TenantId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } |
+                    Should -Throw '*does not match the requested tenant*'
+                Should -Invoke Get-MgServicePrincipal -Times 0 -Exactly
+                Should -Invoke Connect-MgGraph -Times ([int]$NewConnection) -Exactly
+            } finally {
+                Remove-Variable -Name setupTenantContext -Scope Script
+            }
+        }
     }
 
     It 'Warns when the M365 Admin Services prerequisite is absent' {

@@ -3,6 +3,8 @@ function Remove-UTCMTemplate {
     .SYNOPSIS
         Deletes an explicitly selected preview configuration template.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Requests deletion of the template and its versions. The service rejects the
         request when a monitor references any version. No monitors are changed.
     .PARAMETER TemplateId

@@ -4,6 +4,9 @@ function New-UTCMDriftReport {
         Generates a self-contained HTML drift report and a CSV from a configuration diff.
 
     .DESCRIPTION
+        Graph sign-in preferences apply when a snapshot must be fetched; see
+        Get-Help Set-UTCMAuthenticationPreference.
+
         Produces a single HTML file (no external resources) with:
           - Summary cards (resources with drift, Changed, Missing, Added) and workload / type distribution.
           - A searchable, filterable, sortable, paged table of drifted resources. A resource that changed

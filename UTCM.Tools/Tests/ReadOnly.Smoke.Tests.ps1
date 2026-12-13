@@ -102,6 +102,16 @@ Describe 'Read-only tenant smoke test' {
         }
     }
 
+    It 'Does not sign in when module preferences have been configured' {
+        Set-UTCMAuthenticationPreference -TenantId $script:expectedTenant `
+            -GraphAuthentication DeviceCode -ExchangeAuthentication DeviceCode
+        try {
+            & $script:smokeScript -TenantId $script:expectedTenant | Out-Null
+        } finally {
+            Set-UTCMAuthenticationPreference -Reset
+        }
+    }
+
     It 'Accepts empty collections while explicitly skipping artifact validation' {
         Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry { @{ value = @() } }
         $result = & $script:smokeScript -TenantId $script:expectedTenant

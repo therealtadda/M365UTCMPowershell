@@ -3,6 +3,8 @@ function New-UTCMTemplate {
     .SYNOPSIS
         Creates a preview configuration template with one initial baseline version.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Creates a template with exactly one version. A snapshot source must have
         succeeded. Versions are immutable; the service allows up to three.
     .PARAMETER DisplayName

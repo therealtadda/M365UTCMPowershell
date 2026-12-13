@@ -8,13 +8,24 @@ Describe 'Privileged setup safety and permission requirements' {
                 'Get-MgServicePrincipal','New-MgServicePrincipal',
                 'Get-MgServicePrincipalAppRoleAssignment','New-MgServicePrincipalAppRoleAssignment',
                 'Get-MgDirectoryRole','Get-MgDirectoryRoleTemplate','New-MgDirectoryRole',
-                'Get-MgDirectoryRoleMember','New-MgDirectoryRoleMemberByRef'
+                'Get-MgDirectoryRoleMember','New-MgDirectoryRoleMemberByRef',
+                'Get-ServicePrincipal','New-ServicePrincipal','Get-ManagementRoleAssignment','New-ManagementRoleAssignment',
+                'Get-ConnectionInformation'
             )) {
                 if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
                     Set-Item -Path "Function:\script:$name" -Value {
                         [CmdletBinding()]
-                        param($Filter, [switch]$All, $AppId, $ServicePrincipalId, $DirectoryRoleId, $BodyParameter)
+                        param($Filter, [switch]$All, $AppId, $ServicePrincipalId, $DirectoryRoleId, $BodyParameter,
+                              $Identity, $ObjectId, $DisplayName, $RoleAssignee, $Role, $Name, $App)
                         throw "Unmocked SDK command: $($PSBoundParameters.Keys -join ', ')"
+                    }
+                    if (-not (Get-Command Connect-ExchangeOnline -ErrorAction SilentlyContinue)) {
+                        Set-Item Function:\script:Connect-ExchangeOnline {
+                            [CmdletBinding()]
+                            param([switch]$Device, [switch]$ShowBanner)
+                            throw 'Unmocked Exchange sign-in'
+                        }
+                        $script:setupTestStubs += 'Connect-ExchangeOnline'
                     }
                     $script:setupTestStubs += $name
                 }
@@ -68,6 +79,10 @@ Describe 'Privileged setup safety and permission requirements' {
         }
     }
 
+    BeforeEach {
+        Set-UTCMAuthenticationPreference -Reset
+    }
+
     It 'Supports high-impact confirmation and WhatIf on <Command>' -ForEach @(
         @{ Command = 'Initialize-UTCM' }, @{ Command = 'Enable-UTCM' }, @{ Command = 'Grant-UTCMWorkloadAccess' }
     ) {
@@ -117,6 +132,114 @@ Describe 'Privileged setup safety and permission requirements' {
         }
         Should -Invoke -ModuleName UTCM.Tools Enable-UTCM -Times 1 -Exactly -ParameterFilter { -not $Confirm }
         Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly -ParameterFilter { -not $Confirm }
+    }
+
+    It 'Forwards explicit Exchange device-code selection through initialization' {
+        Mock -ModuleName UTCM.Tools Enable-UTCM {}
+        Mock -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess {}
+        Initialize-UTCM -Workloads Exchange -ExchangeUseDeviceCode -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly -ParameterFilter {
+            $ExchangeUseDeviceCode -and $Workloads.Count -eq 1 -and $Workloads[0] -eq 'Exchange' -and -not $Confirm
+        }
+    }
+
+    It 'Forwards an explicitly false Exchange switch through initialization' {
+        Set-UTCMAuthenticationPreference -ExchangeAuthentication DeviceCode
+        Mock -ModuleName UTCM.Tools Enable-UTCM {}
+        Mock -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess {
+            param([switch]$ExchangeUseDeviceCode)
+            if (-not $PSBoundParameters.ContainsKey('ExchangeUseDeviceCode') -or $ExchangeUseDeviceCode) {
+                throw 'Expected an explicit false Exchange device-code switch.'
+            }
+        }
+        Initialize-UTCM -Workloads Exchange -ExchangeUseDeviceCode:$false -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly
+    }
+
+    It 'Does not connect during an Exchange device-code WhatIf preview' {
+        Mock -ModuleName UTCM.Tools Connect-UTCMExchangeDevice {}
+        Initialize-UTCM -Workloads Exchange -ExchangeUseDeviceCode -WhatIf
+        Grant-UTCMWorkloadAccess -Workloads Exchange -ExchangeUseDeviceCode -WhatIf
+        Should -Invoke -ModuleName UTCM.Tools Connect-UTCMExchangeDevice -Times 0 -Exactly
+    }
+
+    It 'Uses the Exchange device-code path with selection <Selection>' -ForEach @(
+        @{ Selection = 'explicit' }, @{ Selection = 'preference' }
+    ) {
+        Mock -ModuleName UTCM.Tools Get-Module { [pscustomobject]@{ Name = 'ExchangeOnlineManagement' } } -ParameterFilter {
+            $ListAvailable -and $Name -eq 'ExchangeOnlineManagement'
+        }
+        Mock -ModuleName UTCM.Tools Import-Module {} -ParameterFilter { $Name -eq 'ExchangeOnlineManagement' }
+        Mock -ModuleName UTCM.Tools Connect-UTCMExchangeDevice {}
+        Mock -ModuleName UTCM.Tools Get-MgServicePrincipal {
+            param($Filter)
+            if ($Filter -match '03b07b79') {
+                [pscustomobject]@{ Id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; DisplayName = 'UTCM' }
+            } else {
+                [pscustomobject]@{
+                    Id = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'; DisplayName = 'Exchange'
+                    AppRoles = @([pscustomobject]@{
+                        Value = 'Exchange.ManageAsApp'; Id = 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee'
+                        AllowedMemberTypes = @('Application'); IsEnabled = $true
+                    })
+                }
+            }
+        }
+        Mock -ModuleName UTCM.Tools Get-ServicePrincipal { [pscustomobject]@{ DisplayName = 'UTCM' } }
+        Mock -ModuleName UTCM.Tools Get-ManagementRoleAssignment {}
+        Mock -ModuleName UTCM.Tools New-ManagementRoleAssignment {}
+        if ($Selection -eq 'preference') {
+            Set-UTCMAuthenticationPreference -ExchangeAuthentication DeviceCode
+            Grant-UTCMWorkloadAccess -Workloads Exchange -Confirm:$false
+        } else {
+            Grant-UTCMWorkloadAccess -Workloads Exchange -ExchangeUseDeviceCode -Confirm:$false
+        }
+        Should -Invoke -ModuleName UTCM.Tools Connect-UTCMExchangeDevice -Times 1 -Exactly
+    }
+
+    It 'Preserves automatic Exchange fallback for <Selection>' -ForEach @(
+        @{ Selection = 'default' }, @{ Selection = 'explicit false override' }
+    ) {
+        Mock -ModuleName UTCM.Tools Get-Module { [pscustomobject]@{ Name = 'ExchangeOnlineManagement' } } -ParameterFilter {
+            $ListAvailable -and $Name -eq 'ExchangeOnlineManagement'
+        }
+        Mock -ModuleName UTCM.Tools Import-Module {} -ParameterFilter { $Name -eq 'ExchangeOnlineManagement' }
+        Mock -ModuleName UTCM.Tools Get-ConnectionInformation {}
+        Mock -ModuleName UTCM.Tools Connect-ExchangeOnline { if (-not $Device) { throw 'Interactive failure' } }
+        Mock -ModuleName UTCM.Tools Connect-UTCMExchangeDevice {}
+        Mock -ModuleName UTCM.Tools Get-MgServicePrincipal {
+            param($Filter)
+            if ($Filter -match '03b07b79') {
+                [pscustomobject]@{ Id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; DisplayName = 'UTCM' }
+            } else {
+                [pscustomobject]@{
+                    Id = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'; DisplayName = 'Exchange'
+                    AppRoles = @([pscustomobject]@{
+                        Value = 'Exchange.ManageAsApp'; Id = 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee'
+                        AllowedMemberTypes = @('Application'); IsEnabled = $true
+                    })
+                }
+            }
+        }
+        Mock -ModuleName UTCM.Tools Get-ServicePrincipal { [pscustomobject]@{ DisplayName = 'UTCM' } }
+        Mock -ModuleName UTCM.Tools Get-ManagementRoleAssignment {}
+        Mock -ModuleName UTCM.Tools New-ManagementRoleAssignment {}
+        if ($Selection -eq 'explicit false override') {
+            Set-UTCMAuthenticationPreference -ExchangeAuthentication DeviceCode
+            Grant-UTCMWorkloadAccess -Workloads Exchange -ExchangeUseDeviceCode:$false -Confirm:$false
+        } else {
+            Grant-UTCMWorkloadAccess -Workloads Exchange -Confirm:$false
+        }
+        Should -Invoke -ModuleName UTCM.Tools Connect-ExchangeOnline -Times 1 -Exactly -ParameterFilter { -not $Device }
+        Should -Invoke -ModuleName UTCM.Tools Connect-ExchangeOnline -Times 1 -Exactly -ParameterFilter { $Device }
+        Should -Invoke -ModuleName UTCM.Tools Connect-UTCMExchangeDevice -Times 0 -Exactly
+    }
+
+    It 'Does not connect to Exchange for non-Exchange workloads with a device-code preference' {
+        Set-UTCMAuthenticationPreference -ExchangeAuthentication DeviceCode
+        Mock -ModuleName UTCM.Tools Connect-UTCMExchangeDevice { throw 'Unexpected Exchange sign-in' }
+        Grant-UTCMWorkloadAccess -Workloads Entra -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Connect-UTCMExchangeDevice -Times 0 -Exactly
     }
 
     It 'Does not treat an arbitrary Request_BadRequest as a successful role assignment' {

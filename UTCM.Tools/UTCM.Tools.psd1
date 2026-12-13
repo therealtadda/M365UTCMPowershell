@@ -1,7 +1,7 @@
 @{
     # Core identity
     RootModule        = 'UTCM.Tools.psm1'
-    ModuleVersion     = '3.0.0'
+    ModuleVersion     = '3.1.0'
     GUID              = 'c8b6d337-2a88-4f7b-b7c0-3e5d21df310a'
     Author            = 'Tadd Axon'
     CompanyName       = 'tadda.org'
@@ -17,6 +17,9 @@
 
     # Exports (explicit — no wildcards, per Gallery best practice)
     FunctionsToExport = @(
+        'Get-UTCMAuthenticationPreference',
+        'Set-UTCMAuthenticationPreference',
+        'Connect-UTCMGraph',
         'Enable-UTCM',
         'Grant-UTCMWorkloadAccess',
         'Initialize-UTCM',
@@ -76,6 +79,11 @@
             License    = 'BSD-3-Clause'
 
             ReleaseNotes = @'
+3.1.0
+- Add module-instance Graph tenant and separate Graph/Exchange sign-in preferences. Existing connections are not switched, and Exchange tenant alignment remains unverified.
+- Add Connect-UTCMGraph for process-scoped, explicitly selected Graph sign-in and ExchangeUseDeviceCode for new Exchange connections; existing authentication defaults remain unchanged. Graph/Exchange tenant alignment is not verified.
+- Add optional TenantId and explicit UseDeviceCode sign-in to Test-UTCMSetup while retaining default interactive/WAM authentication. Explicit new connections are process-scoped; requested tenant mismatches fail before diagnostic queries without replacing existing connections.
+
 3.0.0
 - BREAKING: before UTCM.Tools creates, updates, or deletes a resource, run Set-MgRequestContext -MaxRetry 0 in the same PowerShell process and Graph session. Writes fail before sending if SDK retries are not disabled. This process-wide setting also affects other Graph SDK requests; direct SDK setup calls are not guarded.
 - Write safety: the shared helper retries explicit HTTP 429 throttling responses only. Other write failures are not retried because their outcome may be unknown; inspect service state before retrying. GET requests retain transient-error retries.

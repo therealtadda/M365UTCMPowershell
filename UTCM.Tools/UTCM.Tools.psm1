@@ -26,10 +26,20 @@
       Optional overrides:
         %ProgramData%\UTCM.Tools\resource-presets.json
         %AppData%\UTCM.Tools\resource-presets.json
+
+    Sign-in preferences:
+      Use Set-UTCMAuthenticationPreference to choose a Graph tenant and separate
+      Graph/Exchange sign-in methods for this module instance. See its command help.
 ===============================================================================
 #>
 
 Set-StrictMode -Version Latest
+
+$script:UTCMAuthenticationPreference = @{
+    TenantId = $null
+    GraphAuthentication = 'Default'
+    ExchangeAuthentication = 'Default'
+}
 
 # ---------------------------
 # Module-wide constants (UTCM Graph v1.0)
@@ -141,6 +151,9 @@ foreach ($file in $publicFiles) {
 # Export ONLY intended public functions
 # ---------------------------
 $publicFunctions = @(
+    'Get-UTCMAuthenticationPreference',
+    'Set-UTCMAuthenticationPreference',
+    'Connect-UTCMGraph',
     'Enable-UTCM',
     'Grant-UTCMWorkloadAccess',
     'Initialize-UTCM',

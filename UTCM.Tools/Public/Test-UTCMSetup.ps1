@@ -4,6 +4,8 @@ function Test-UTCMSetup {
 Inspects the UTCM and M365 Admin Services service principals and their prerequisites.
 
 .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
 - Ensures Graph connection using your module's Ensure-GraphConnection.
 - Locates the official UTCM SP (AppId 03b07b79-c5bc-4b5e-9bfa-13acf4a99998).
 - Checks whether the documented M365 Admin Services SP exists; it is not provisioned.
@@ -13,6 +15,24 @@ Inspects the UTCM and M365 Admin Services service principals and their prerequis
 .PARAMETER IncludePreview
 Also inspect the UTCM service principal's CopilotPolicySettings.Read application
 permission on Microsoft Graph. A null result means the permission could not be verified.
+
+.PARAMETER TenantId
+Optional expected directory tenant GUID. Targets new sign-ins and rejects existing or
+new Graph contexts for another tenant. Existing connections are never replaced.
+New connections with TenantId or UseDeviceCode are scoped to this PowerShell process.
+When supplied, overrides the module's Graph tenant preference for this call.
+
+.PARAMETER UseDeviceCode
+Use device-code authentication when no Graph connection exists. Otherwise reuse the
+existing connection. Default sign-in remains interactive (WAM where supported).
+Overrides the Graph method preference, including with -UseDeviceCode:$false.
+Device-code authentication is subject to tenant policy.
+
+.EXAMPLE
+Test-UTCMSetup -TenantId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+
+.EXAMPLE
+Test-UTCMSetup -TenantId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -UseDeviceCode
 
 .OUTPUTS
 PSCustomObject with properties:
@@ -24,10 +44,21 @@ PSCustomObject with properties:
 - CopilotPolicySettingsReadGranted: true/false when checked, otherwise null
 #>
     [CmdletBinding()]
-    param([switch] $IncludePreview)
+    param(
+        [switch]$IncludePreview,
+        [ValidateScript({
+            if ($_ -eq [guid]::Empty) { throw 'TenantId must not be an empty GUID.' }
+            $true
+        })]
+        [guid]$TenantId,
+        [switch]$UseDeviceCode
+    )
 
     try {
-        Ensure-GraphConnection -Scopes @('Directory.Read.All','Application.Read.All')
+        $connectionParameters = @{ Scopes = @('Directory.Read.All','Application.Read.All') }
+        if ($PSBoundParameters.ContainsKey('TenantId')) { $connectionParameters.TenantId = $TenantId }
+        if ($PSBoundParameters.ContainsKey('UseDeviceCode')) { $connectionParameters.UseDeviceCode = $UseDeviceCode }
+        Ensure-GraphConnection @connectionParameters
         $utcmAppId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'
         $adminServicesAppId = '6b91db1b-f05b-405a-a0b2-e3f60b28d645'
 

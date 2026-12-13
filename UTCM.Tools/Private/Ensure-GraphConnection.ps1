@@ -2,11 +2,26 @@ function Ensure-GraphConnection {
     [CmdletBinding()]
     param(
         [ValidateNotNullOrEmpty()][string[]]$Scopes = @('ConfigurationMonitoring.ReadWrite.All'),
-        [switch]$ReadOnly
+        [switch]$ReadOnly,
+        [ValidateScript({
+            if ($_ -eq [guid]::Empty) { throw 'TenantId must not be an empty GUID.' }
+            $true
+        })]
+        [guid]$TenantId,
+        [switch]$UseDeviceCode,
+        [switch]$ProcessScope
     )
 
     if ($ReadOnly -and -not $PSBoundParameters.ContainsKey('Scopes')) {
         $Scopes = @('ConfigurationMonitoring.Read.All')
+    }
+
+    $hasTenant = $PSBoundParameters.ContainsKey('TenantId') -or $null -ne $script:UTCMAuthenticationPreference.TenantId
+    $effectiveTenant = if ($PSBoundParameters.ContainsKey('TenantId')) { $TenantId } else { $script:UTCMAuthenticationPreference.TenantId }
+    $deviceCode = if ($PSBoundParameters.ContainsKey('UseDeviceCode')) {
+        $UseDeviceCode.IsPresent
+    } else {
+        $script:UTCMAuthenticationPreference.GraphAuthentication -eq 'DeviceCode'
     }
 
     try {
@@ -15,9 +30,29 @@ function Ensure-GraphConnection {
         }
         $context = Get-MgContext -ErrorAction Stop
         if (-not $context) {
-            Connect-MgGraph -Scopes $Scopes -NoWelcome -ErrorAction Stop | Out-Null
+            $connectParameters = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
+            if ($hasTenant) {
+                $connectParameters.TenantId = $effectiveTenant.ToString()
+            }
+            if ($deviceCode) { $connectParameters.UseDeviceCode = $true }
+            if ($hasTenant -or $deviceCode -or $ProcessScope) {
+                $connectParameters.ContextScope = 'Process'
+            }
+            Connect-MgGraph @connectParameters | Out-Null
             $context = Get-MgContext -ErrorAction Stop
             if (-not $context) { throw 'Connect-MgGraph did not establish a Graph context.' }
+        }
+
+        if ($hasTenant) {
+            $connectedTenantId = [guid]::Empty
+            $tenantProperty = $context.PSObject.Properties['TenantId']
+            if (-not $tenantProperty -or
+                -not [guid]::TryParse([string]$tenantProperty.Value, [ref]$connectedTenantId) -or
+                $connectedTenantId -ne $effectiveTenant) {
+                throw ("The Graph context does not match the requested tenant '$effectiveTenant'. " +
+                       "No UTCM operations were attempted. Disconnect explicitly with Disconnect-MgGraph, " +
+                       "then reconnect to the intended tenant and environment. UTCM.Tools has not replaced the connection.")
+            }
         }
 
         if ($context.AuthType -in @('AppOnly','UserProvidedAccessToken')) {

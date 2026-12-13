@@ -4,6 +4,8 @@ function Get-UTCMTenantDriftReport {
         End-to-end drift detection pipeline: select baseline, compare to current, generate report.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Orchestrates the full drift workflow:
           1. Select or create a baseline snapshot (interactive menu or -SnapshotId / -CreateSnapshot).
           2. Optionally create a current-state snapshot and compare (-CompareToCurrent).

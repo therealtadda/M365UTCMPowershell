@@ -4,6 +4,8 @@ function New-UTCMSnapshot {
         Creates a new UTCM configuration snapshot.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Submits a createSnapshot request to the UTCM API and polls until the job reaches
         a terminal status (succeeded, failed, or partiallySuccessful).
         Resources can be specified explicitly or via a JSON-backed preset.

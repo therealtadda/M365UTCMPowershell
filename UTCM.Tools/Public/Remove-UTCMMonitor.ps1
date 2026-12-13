@@ -4,6 +4,8 @@ function Remove-UTCMMonitor {
         Deletes a UTCM configuration monitor.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Sends DELETE /{apiVersion}/admin/configurationManagement/configurationMonitors/{id}.
 
     .PARAMETER MonitorId

@@ -3,6 +3,8 @@ function Get-UTCMTemplateVersion {
     .SYNOPSIS
         Lists or retrieves versions of a preview configuration template.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Versions are immutable. Specify latest to inspect the highest-numbered version.
         Optionally expand the baseline and internal or external monitor references.
     .PARAMETER TemplateId

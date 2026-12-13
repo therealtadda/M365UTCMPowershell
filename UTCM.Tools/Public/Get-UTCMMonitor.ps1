@@ -4,6 +4,8 @@ function Get-UTCMMonitor {
         Lists or retrieves UTCM configuration monitors.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Queries GET /{apiVersion}/admin/configurationManagement/configurationMonitors to list
         all monitors, or retrieves a specific monitor by ID.
         Monitors run periodically to detect drift from a defined baseline.

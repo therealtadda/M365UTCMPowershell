@@ -4,6 +4,8 @@ function Remove-UTCMSnapshot {
         Deletes a UTCM snapshot job by ID.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Sends DELETE /{apiVersion}/admin/configurationManagement/configurationSnapshotJobs/{id}
         to permanently remove a snapshot job and its associated artifact.
 

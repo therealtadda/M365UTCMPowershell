@@ -4,6 +4,8 @@ function New-UTCMMonitor {
         Creates a new UTCM configuration monitor for automated drift detection.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Creates a configurationMonitor via
         POST /v1.0/admin/configurationManagement/configurationMonitors.
         Monitors run periodically (every 6 hours at fixed GMT times: 6 AM, 12 PM, 6 PM, 12 AM)

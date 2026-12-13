@@ -3,6 +3,8 @@ function Remove-UTCMTemplateVersion {
     .SYNOPSIS
         Deletes one explicitly selected preview template version.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Requires a numbered version, not latest. The service rejects deletion while
         any monitor references it. No monitors or other versions are changed.
     .PARAMETER TemplateId

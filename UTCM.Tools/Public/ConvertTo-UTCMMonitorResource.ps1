@@ -4,6 +4,9 @@ function ConvertTo-UTCMMonitorResource {
         Converts UTCM snapshot items into BaselineResources hashtables for New-UTCMMonitor.
 
     .DESCRIPTION
+        When -SnapshotId is used, Graph sign-in preferences apply; see
+        Get-Help Set-UTCMAuthenticationPreference. Other input modes work offline.
+
         Takes the normalized configurationItems produced by Get-UTCMSnapshot -IncludeItems
         (each having id / displayName / type / data) and emits hashtables in the shape
         expected by New-UTCMMonitor -BaselineResources:

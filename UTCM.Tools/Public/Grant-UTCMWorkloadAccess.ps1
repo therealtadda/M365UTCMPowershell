@@ -4,6 +4,8 @@ function Grant-UTCMWorkloadAccess {
 Grants the UTCM service principal the minimum rights needed to READ tenant configuration across selected workloads.
 
 .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
 Assigns Graph app roles plus — for Exchange-backed workloads — Exchange Online RBAC management role
 assignments scoped exclusively to the UTCM service principal.  No tenant-wide Entra directory roles are used for Exchange or S&C workloads.
 Teams requires the Global Reader Entra directory role (per official UTCM Teams resource docs).
@@ -49,6 +51,12 @@ References:
 .PARAMETER Workloads
 One or more of: Entra, Exchange, Intune, SecurityAndCompliance, Teams. Defaults to all.
 
+.PARAMETER ExchangeUseDeviceCode
+Use device-code authentication for a new Exchange Online connection instead of
+trying interactive authentication first. An existing usable connection is reused.
+Overrides the Exchange method preference, including when explicitly false.
+This does not verify that Exchange and Graph target the same tenant.
+
 .EXAMPLE
 Grant-UTCMWorkloadAccess -Workloads Entra,Exchange,Intune -Verbose
 
@@ -59,7 +67,8 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
         [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams')]
-        [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams')
+        [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
+        [switch]$ExchangeUseDeviceCode
     )
 
     $action = 'Grant workload app roles and applicable Exchange RBAC permissions'
@@ -69,6 +78,11 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
     $scopes = @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All')
     if ('Teams' -in $Workloads) { $scopes += 'RoleManagement.ReadWrite.Directory' }
     Ensure-GraphConnection -Scopes $scopes
+    $useExchangeDeviceCode = if ($PSBoundParameters.ContainsKey('ExchangeUseDeviceCode')) {
+        $ExchangeUseDeviceCode.IsPresent
+    } else {
+        $script:UTCMAuthenticationPreference.ExchangeAuthentication -eq 'DeviceCode'
+    }
 
     $utcmAppId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'  # Official UTCM AppId  [1]
     try {
@@ -118,7 +132,8 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
             [string]$AppId,
             [string]$ObjectId,
             [string]$DisplayName,
-            [string[]]$ManagementRoles   # e.g. 'View-Only Configuration', 'View-Only Recipients'
+            [string[]]$ManagementRoles,   # e.g. 'View-Only Configuration', 'View-Only Recipients'
+            [switch]$UseDeviceCode
         )
 
         # Verify ExchangeOnlineManagement is available
@@ -129,18 +144,22 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
 
         # Connect if not already connected (will prompt interactively)
         Import-Module ExchangeOnlineManagement -ErrorAction Stop
-        $exoConn = Get-ConnectionInformation -ErrorAction SilentlyContinue
-        if (-not $exoConn) {
-            Write-Log -Color Cyan -Message "Connecting to Exchange Online..."
-            try {
-                Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
-            } catch {
-                # WAM broker can crash in some PowerShell hosts — fall back to device-code flow
-                Write-Log -Color Yellow -Message "WAM broker auth failed ($($_.Exception.Message)). Falling back to device-code flow..."
-                Connect-ExchangeOnline -ShowBanner:$false -Device -ErrorAction Stop
-            }
+        if ($UseDeviceCode) {
+            Connect-UTCMExchangeDevice
         } else {
-            Write-Log -Color Gray -Message "Already connected to Exchange Online ($($exoConn[0].Organization))."
+            $exoConn = Get-ConnectionInformation -ErrorAction SilentlyContinue
+            if (-not $exoConn) {
+                Write-Log -Color Cyan -Message "Connecting to Exchange Online..."
+                try {
+                    Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
+                } catch {
+                    # WAM broker can crash in some PowerShell hosts — fall back to device-code flow
+                    Write-Log -Color Yellow -Message "WAM broker auth failed ($($_.Exception.Message)). Falling back to device-code flow..."
+                    Connect-ExchangeOnline -ShowBanner:$false -Device -ErrorAction Stop
+                }
+            } else {
+                Write-Log -Color Gray -Message "Already connected to Exchange Online ($($exoConn[0].Organization))."
+            }
         }
 
         # Register the UTCM SP inside EXO (idempotent — will error if already exists)
@@ -276,7 +295,7 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
                 Write-Log -Color Cyan -Message "Configuring Exchange Online RBAC roles for workload: $wl"
                 _Grant-ExoRbacRoles -AppId $utcmAppId -ObjectId $utcm.Id `
                     -DisplayName 'Unified Tenant Configuration Management' `
-                    -ManagementRoles $exoRbacMap[$wl]
+                    -ManagementRoles $exoRbacMap[$wl] -UseDeviceCode:$useExchangeDeviceCode
             }
 
             # Grant Entra directory roles (Teams only)

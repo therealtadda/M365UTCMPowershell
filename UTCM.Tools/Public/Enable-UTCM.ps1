@@ -4,6 +4,8 @@ function Enable-UTCM {
 Ensures the official Unified Tenant Configuration Management (UTCM) service principal exists.
 
 .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
 Creates the Microsoft-owned UTCM service principal (AppId 03b07b79-c5bc-4b5e-9bfa-13acf4a99998) if missing.
 Creating the service principal requires the delegated Application.ReadWrite.All scope.
 Prompts before setup. -WhatIf does not connect to Microsoft Graph.

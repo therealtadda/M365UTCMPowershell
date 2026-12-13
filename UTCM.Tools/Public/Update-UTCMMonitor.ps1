@@ -4,6 +4,8 @@ function Update-UTCMMonitor {
         Updates an existing UTCM configuration monitor.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Sends PATCH /v1.0/admin/configurationManagement/configurationMonitors/{id}
         with the properties supplied by the caller. Updating the baseline replaces
         the full baseline object.

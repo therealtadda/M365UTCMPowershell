@@ -4,6 +4,8 @@ function Get-UTCMAvailableSnapshot {
         Lists available UTCM snapshot jobs from the tenant.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Queries GET /v1.0/admin/configurationManagement/configurationSnapshotJobs with
         optional server-side OData filtering ($filter, $select) and client-side post-filters.
         Returns snapshot job metadata sorted by createdDateTime descending.

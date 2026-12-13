@@ -3,6 +3,8 @@ function Update-UTCMTemplate {
     .SYNOPSIS
         Renames a preview configuration template.
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Updates the template display name. Baselines are immutable; create a new
         version to change one. Existing monitor references are not changed.
     .PARAMETER TemplateId

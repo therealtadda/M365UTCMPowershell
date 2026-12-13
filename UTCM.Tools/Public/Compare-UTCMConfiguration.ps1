@@ -4,6 +4,8 @@ function Compare-UTCMConfiguration {
         Compares two UTCM snapshots or a baseline snapshot against the current tenant state.
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Downloads configuration items from both snapshots, normalizes them via
         ConvertTo-NormalizedJson, and runs Compare-Object to produce a diff.
 

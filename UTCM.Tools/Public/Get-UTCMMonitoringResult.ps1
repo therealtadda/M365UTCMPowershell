@@ -4,6 +4,8 @@ function Get-UTCMMonitoringResult {
         Lists configuration monitoring results (monitor run history).
 
     .DESCRIPTION
+Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
+
         Queries GET /{apiVersion}/admin/configurationManagement/configurationMonitoringResults
         to retrieve the history of monitor runs, including drift counts, run status,
         and error details for each execution.
