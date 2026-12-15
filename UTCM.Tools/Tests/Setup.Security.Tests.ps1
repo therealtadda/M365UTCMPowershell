@@ -43,10 +43,15 @@ Describe 'Privileged setup safety and permission requirements' {
                     Id = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
                     DisplayName = 'Microsoft Graph'
                     AppRoles = @(
-                        'Policy.Read.All','Directory.Read.All','Organization.Read.All','TeamSettings.Read.All' |
+                        'Policy.Read.All','Directory.Read.All','Organization.Read.All','TeamSettings.Read.All','CopilotPolicySettings.Read','Policy.Read.AuthenticationMethod' |
                             ForEach-Object {
                                 [pscustomobject]@{
-                                    Value = $_; Id = 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee'
+                                    Value = $_
+                                    Id = switch ($_) {
+                                        'CopilotPolicySettings.Read' { 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee' }
+                                        'Policy.Read.AuthenticationMethod' { 'aaaaaaaa-1111-2222-3333-444444444444' }
+                                        default { 'cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee' }
+                                    }
                                     AllowedMemberTypes = @('Application'); IsEnabled = $true
                                 }
                             }
@@ -112,6 +117,116 @@ Describe 'Privileged setup safety and permission requirements' {
             $Scopes -contains 'AppRoleAssignment.ReadWrite.All' -and $Scopes -notcontains 'Directory.ReadWrite.All'
         }
         Should -Invoke -ModuleName UTCM.Tools New-MgDirectoryRoleMemberByRef -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly -ParameterFilter {
+            $BodyParameter.AppRoleId -eq 'aaaaaaaa-1111-2222-3333-444444444444'
+        }
+    }
+
+    It 'Grants authentication method policy read access only when explicitly selected' {
+        Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly -ParameterFilter {
+            $Scopes.Count -eq 2 -and $Scopes -contains 'Application.ReadWrite.All' -and
+            $Scopes -contains 'AppRoleAssignment.ReadWrite.All' -and $Scopes -notcontains 'Policy.Read.AuthenticationMethod'
+        }
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 1 -Exactly -ParameterFilter {
+            $BodyParameter.AppRoleId -eq 'aaaaaaaa-1111-2222-3333-444444444444' -and
+            $BodyParameter.ResourceId -eq 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
+        }
+        Should -Invoke -ModuleName UTCM.Tools New-MgDirectoryRoleMemberByRef -Times 0 -Exactly
+    }
+
+    It 'Does not grant authentication method policy read access when already assigned' {
+        Mock -ModuleName UTCM.Tools Get-MgServicePrincipalAppRoleAssignment {
+            [pscustomobject]@{
+                ResourceId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
+                AppRoleId = 'aaaaaaaa-1111-2222-3333-444444444444'
+            }
+        }
+        Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly
+    }
+
+    It 'Does not connect or grant authentication method policy access under WhatIf' {
+        Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods -WhatIf
+        Initialize-UTCM -Workloads EntraAuthenticationMethods -WhatIf
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly
+    }
+
+    It 'Forwards authentication method workload selection through initialization' {
+        Mock -ModuleName UTCM.Tools Enable-UTCM {}
+        Mock -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess {}
+        Initialize-UTCM -Workloads EntraAuthenticationMethods -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly -ParameterFilter {
+            $Workloads.Count -eq 1 -and $Workloads[0] -eq 'EntraAuthenticationMethods'
+        }
+    }
+
+    It 'Grants the Agent and Copilot application role only when explicitly selected' {
+        Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 1 -Exactly -ParameterFilter {
+            $Scopes.Count -eq 2 -and $Scopes -contains 'Application.ReadWrite.All' -and
+            $Scopes -contains 'AppRoleAssignment.ReadWrite.All' -and $Scopes -notcontains 'CopilotPolicySettings.Read'
+        }
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 1 -Exactly -ParameterFilter {
+            $BodyParameter.AppRoleId -eq 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee' -and
+            $BodyParameter.ResourceId -eq 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
+        }
+        Should -Invoke -ModuleName UTCM.Tools New-MgDirectoryRoleMemberByRef -Times 0 -Exactly
+    }
+
+    It 'Does not grant the preview role when it is already assigned' {
+        Mock -ModuleName UTCM.Tools Get-MgServicePrincipalAppRoleAssignment {
+            [pscustomobject]@{
+                ResourceId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'
+                AppRoleId = 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee'
+            }
+        }
+        Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly
+    }
+
+    It 'Does not connect or grant preview access under WhatIf' {
+        Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot -WhatIf
+        Initialize-UTCM -Workloads AgentAndCopilot -WhatIf
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly
+    }
+
+    It 'Forwards preview workload selection through initialization' {
+        Mock -ModuleName UTCM.Tools Enable-UTCM {}
+        Mock -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess {}
+        Initialize-UTCM -Workloads AgentAndCopilot -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly -ParameterFilter {
+            $Workloads.Count -eq 1 -and $Workloads[0] -eq 'AgentAndCopilot'
+        }
+    }
+
+    It 'Keeps preview access out of the default initialization workloads' {
+        Mock -ModuleName UTCM.Tools Enable-UTCM {}
+        Mock -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess {}
+        Initialize-UTCM -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Grant-UTCMWorkloadAccess -Times 1 -Exactly -ParameterFilter {
+            $Workloads.Count -eq 5 -and $Workloads -notcontains 'AgentAndCopilot' -and
+            $Workloads -notcontains 'EntraAuthenticationMethods' -and
+            $Workloads -contains 'Entra' -and $Workloads -contains 'Exchange' -and
+            $Workloads -contains 'Intune' -and $Workloads -contains 'SecurityAndCompliance' -and
+            $Workloads -contains 'Teams'
+        }
+    }
+
+    It 'Fails rather than granting an unavailable preview application role' {
+        Mock -ModuleName UTCM.Tools Get-MgServicePrincipal {
+            param($Filter)
+            if ($Filter -match '03b07b79') {
+                [pscustomobject]@{ Id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; DisplayName = 'UTCM' }
+            } else {
+                [pscustomobject]@{ Id = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'; AppRoles = @() }
+            }
+        }
+        { Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot -Confirm:$false } |
+            Should -Throw "*Role 'CopilotPolicySettings.Read' not found*"
+        Should -Invoke -ModuleName UTCM.Tools New-MgServicePrincipalAppRoleAssignment -Times 0 -Exactly
     }
 
     It 'Includes the required Teams role-management scope but no Directory.ReadWrite.All' {

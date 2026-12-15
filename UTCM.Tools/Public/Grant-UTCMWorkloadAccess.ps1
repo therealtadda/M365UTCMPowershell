@@ -18,6 +18,9 @@ Permission strategy per workload:
 - Entra:  Graph app roles Policy.Read.All + Directory.Read.All
           (Conditional Access policies & directory objects)                                              # [2]
 
+- EntraAuthenticationMethods: Graph application role Policy.Read.AuthenticationMethod for
+                              authentication strength and method policies; selected explicitly only.   # [11]
+
 - Exchange:  Graph app role Exchange.ManageAsApp (app-only EXO authentication)                          # [3][4]
              + EXO RBAC roles View-Only Configuration & View-Only Recipients                            # [9]
              (reads transport rules, shared mailboxes, org config — scoped to the SP, not tenant-wide)
@@ -35,6 +38,9 @@ Permission strategy per workload:
 - Teams:  Graph app roles Organization.Read.All + TeamSettings.Read.All                                 # [7][8]
           + Entra directory role Global Reader (required by UTCM for all Teams resources)                # [10]
 
+- AgentAndCopilot: Graph application role CopilotPolicySettings.Read for beta
+                   Agent and Copilot snapshots and monitors; selected explicitly only.                  # [1]
+
 References:
   [1] https://learn.microsoft.com/en-us/graph/utcm-authentication-setup
   [2] https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-get?view=graph-rest-1.0
@@ -47,9 +53,13 @@ References:
   [9] https://learn.microsoft.com/en-us/graph/utcm-exchange-resources
       https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac
   [10] https://learn.microsoft.com/en-us/graph/utcm-teams-resources
+  [11] https://learn.microsoft.com/en-us/graph/utcm-entra-resources#authenticationstrengthpolicy-resource-type
 
 .PARAMETER Workloads
-One or more of: Entra, Exchange, Intune, SecurityAndCompliance, Teams. Defaults to all.
+One or more of: Entra, Exchange, Intune, SecurityAndCompliance, Teams,
+EntraAuthenticationMethods, AgentAndCopilot.
+The default remains Entra, Exchange, Intune, SecurityAndCompliance, and Teams.
+EntraAuthenticationMethods and AgentAndCopilot must be explicitly selected.
 
 .PARAMETER ExchangeUseDeviceCode
 Use device-code authentication for a new Exchange Online connection instead of
@@ -63,10 +73,18 @@ Grant-UTCMWorkloadAccess -Workloads Entra,Exchange,Intune -Verbose
 .EXAMPLE
 # Grant only Exchange (includes EXO RBAC setup — requires ExchangeOnlineManagement module)
 Grant-UTCMWorkloadAccess -Workloads Exchange
+
+.EXAMPLE
+# Grant the TCM service principal read access for Agent and Copilot preview resources
+Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot
+
+.EXAMPLE
+# Grant read access for authentication strength and method policies
+Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
 #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
-        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams')]
+        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods','AgentAndCopilot')]
         [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
         [switch]$ExchangeUseDeviceCode
     )
@@ -236,6 +254,9 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
             @{ ResourceAppId = $graphAppId; RoleValue = 'Policy.Read.All'    },  # CA policies read    [2]
             @{ ResourceAppId = $graphAppId; RoleValue = 'Directory.Read.All' }   # directory read
         )
+        'EntraAuthenticationMethods' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'Policy.Read.AuthenticationMethod' }
+        )
         'Exchange' = @(
             @{ ResourceAppId = $exoAppId;   RoleValue = 'Exchange.ManageAsApp' } # EXO app-only auth   [3][4]
         )
@@ -255,6 +276,9 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
         'Teams' = @(
             @{ ResourceAppId = $graphAppId; RoleValue = 'Organization.Read.All' },                      # org settings
             @{ ResourceAppId = $graphAppId; RoleValue = 'TeamSettings.Read.All' }                       # Teams admin  [7][8]
+        )
+        'AgentAndCopilot' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'CopilotPolicySettings.Read' }
         )
     }
 

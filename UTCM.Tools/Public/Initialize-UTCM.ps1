@@ -9,6 +9,11 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 Runs Enable-UTCM then Grant-UTCMWorkloadAccess with your chosen workload set.
 Prompts before privileged setup. -WhatIf previews the selected workloads without connecting or making grants.
 
+.PARAMETER Workloads
+Workloads to configure. EntraAuthenticationMethods grants authentication method policy read access,
+and AgentAndCopilot grants preview read access, only when explicitly selected. The default remains
+Entra, Exchange, Intune, SecurityAndCompliance, and Teams.
+
 .PARAMETER ExchangeUseDeviceCode
 Use device-code authentication for a new Exchange Online connection. Existing
 usable connections are reused; this does not verify their tenant. Overrides the
@@ -16,10 +21,16 @@ Exchange method preference, including when explicitly false.
 
 .EXAMPLE
 Initialize-UTCM -Workloads Entra,Exchange,Intune,SecurityAndCompliance,Teams
+
+.EXAMPLE
+Initialize-UTCM -Workloads AgentAndCopilot
+
+.EXAMPLE
+Initialize-UTCM -Workloads EntraAuthenticationMethods
 #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
-        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams')]
+        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods','AgentAndCopilot')]
         [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
         [switch]$ExchangeUseDeviceCode
     )

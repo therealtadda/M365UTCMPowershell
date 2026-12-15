@@ -84,6 +84,11 @@ Microsoft Learn: [Supported Microsoft Intune resources for TCM](https://learn.mi
 - `microsoft.intune.asrrulespolicywindows10`
 - `microsoft.intune.devicecleanuprule`
 
+An individual v1.0 request for `microsoft.intune.devicecleanuprule` was explicitly
+rejected as unsupported again on 2026-12-15 (UTC), after verifying its documented TCM
+read permission. This observation applies to that request and tenant; it does not
+revalidate the other exclusions or prove behavior in other tenants.
+
 ### Security and Compliance (4)
 
 Microsoft Learn: [Supported Microsoft Security and Compliance resources for TCM](https://learn.microsoft.com/en-us/graph/utcm-securityandcompliance-resources).
