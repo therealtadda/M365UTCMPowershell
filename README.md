@@ -746,8 +746,8 @@ Export-UTCMSnapshot -Snapshot $snap -Path .\exports -SplitByResourceType
   configuration JSON, compact). Formula-like text cells are protected as described below; use JSON
   when exact original text values are required.
 - **HTML** — Self-contained report (see [HTML reports](#html-reports)): summary cards and workload distribution,
-  search across ID, name, type, workload **and property values**, workload/type filters, items grouped by
-  workload (or a flat paged view), column chooser, and expandable per-item configuration JSON. Empty snapshots
+  search across ID, name, type, workload **and property values**, workload tabs and type filters, items grouped by
+  workload (or a flat paged view), column chooser, and expandable configuration property tables with raw JSON. Empty snapshots
   (for example a `partiallySuccessful` job with no data) show an explicit message.
 
 **Partial exports:** every format (including split JSON and raw artifacts) retains the job's
@@ -818,8 +818,9 @@ Both HTML outputs (`New-UTCMDriftReport`, `Export-UTCMSnapshot -Format HTML`) sh
 | Area | Behavior |
 |---|---|
 | **Self-contained** | One file. No libraries, CDN, fonts or network calls. A Content-Security-Policy pins the report's own script and style by hash and blocks everything else. |
-| **Find things** | Search (ID, name, type, workload and property values), status chips, workload and type filters, sorting, paging (25/50/100/250 rows), expand/collapse. |
-| **Read things** | Status is shown by icon **and** text **and** border style, never color alone. Light and dark themes follow the system setting. |
+| **Find things** | Workload tabs, resource-type filters scoped to the selected workload, search (ID, name, type, workload and property values), status chips, sorting, paging (25/50/100/250 rows), expand/collapse. |
+| **Read things** | Snapshot and current-state configuration details use property/value tables for nested values, with full raw JSON available separately. Drift details retain baseline/current comparisons. Status is shown by icon **and** text **and** border style, never color alone. |
+| **Theme** | Choose **System** (default), **Light**, **Dark**, or **Custom**. Reports use blue accents by default; Custom lets you pair a light or dark background with Blue or Monochrome. The choice is kept in the report URL so it survives a reload and is included in **Copy link**. |
 | **Tools** | Column chooser, **Download** CSV/JSON (filtered or all), **Copy** buttons, **Copy link** (filters, sort and columns are kept in the URL after `#`). |
 | **Accessible** | Semantic tables, labelled controls, visible focus, keyboard operable, screen-reader result announcements, responsive down to 320 px, forced-colors support. |
 | **Print / PDF** | Toolbar and raw JSON are hidden; the current filter is printed; changed rows print a compact "property: old → new" summary. |
@@ -838,10 +839,10 @@ retain original data. Existing HTML files must be regenerated to receive this pr
 Report metadata attributes encode carriage returns, line feeds, and tabs as character references,
 so HTML parsing does not change their values in browser CSV/JSON downloads.
 
-**Large snapshots:** measured on a developer laptop, a 5,000-item snapshot is about 4 MB and a 10,000-item
-snapshot about 8.5 MB (generation takes roughly 7 s per 10,000 items). Chromium-based browsers open them in
-under a second; Firefox takes about 3 s for 5,000 items and about 10 s for 10,000 items. Groups start collapsed
-above 500 items and rows are paged. For analysis at scale, prefer the CSV or JSON export.
+**Large snapshots:** HTML size and generation time depend on the number and complexity of resource
+properties. Groups start collapsed above 500 items and rows are paged. Each property table shows
+at most 500 entries; use the raw JSON detail or JSON export for the complete configuration.
+For analysis at scale, prefer the CSV or JSON export.
 
 **Browser support:** current versions of Edge, Chrome and Firefox. Safari is supported on a best-effort basis
 (verified only with Playwright's WebKit build, not on macOS/iOS). Safari may log harmless Content-Security-Policy
