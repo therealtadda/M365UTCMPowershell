@@ -19,6 +19,7 @@ function ConvertTo-UTCMMonitorResource {
         Snapshots with an unsuccessful status cannot be used as monitor baselines.
         A snapshot object without status produces a warning; individual items do not
         carry enough information to verify the completeness of their source.
+        Migration guidance: https://github.com/therealtadda/M365UTCMPowershell#breaking-changes-and-migration
 
         Optional filtering lets you narrow a full-tenant snapshot down to just the
         resources/properties you want monitored.

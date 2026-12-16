@@ -101,6 +101,7 @@ Describe "Comparison completeness and original requested scope" {
         $failure = { Compare-UTCMConfiguration -BaselineSnapshotId $script:safeBaseline.id } |
             Should -Throw '*partiallySuccessful*AllowPartialComparison*Synthetic baseline extraction denied*' -PassThru
         $failure.TargetObject.errorDetails | Should -Contain 'Synthetic baseline extraction denied'
+        $failure.Exception.Message | Should -Match 'https://github.com/therealtadda/M365UTCMPowershell#compare-utcmconfiguration'
         Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 0 -Exactly -ParameterFilter { $IncludeItems }
         Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 0 -Exactly
     }

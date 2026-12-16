@@ -19,6 +19,8 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         Archived bundles created with Export-UTCMSnapshot -IncludeMetadata can be used
         as either input. Archived comparisons require complete snapshots with matching
         source tenants and original requested resource types.
+        For breaking changes and mitigations, see:
+        https://github.com/therealtadda/M365UTCMPowershell#breaking-changes-and-migration
 
     .PARAMETER BaselineSnapshotId
         GUID of the baseline snapshot (mandatory in both parameter sets).
