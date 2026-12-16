@@ -39,6 +39,13 @@ Describe 'Graph URL trust' {
             { Resolve-UTCMGraphUri 'https://graph.microsoft.com/v1.0/test' } | Should -Throw '*connected HTTPS Graph endpoint*'
         }
     }
+
+    It 'Explains the endpoint restriction and links to its history' {
+        InModuleScope UTCM.Tools {
+            { Resolve-UTCMGraphUri 'https://example.invalid/file' } |
+                Should -Throw '*connected HTTPS Graph endpoint*1.4.1*github.com/therealtadda/M365UTCMPowershell/commit/be7557e*'
+        }
+    }
 }
 
 Describe 'Graph retries and downloads' {
@@ -105,6 +112,14 @@ Describe 'Graph retries and downloads' {
                 Should -Throw '*Set-MgRequestContext -MaxRetry 0*'
         }
         Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 0 -Exactly
+    }
+
+    It 'Links to migration guidance when write retries are enabled' {
+        Mock -ModuleName UTCM.Tools Get-MgRequestContext { [pscustomobject]@{ MaxRetry = 3 } }
+        InModuleScope UTCM.Tools {
+            { Invoke-GraphRequestWithRetry -Method POST -Uri '/v1.0/test' } |
+                Should -Throw '*https://github.com/therealtadda/M365UTCMPowershell#safe-graph-writes*'
+        }
     }
 
     It 'Does not retry an ambiguous write after HTTP <Status>' -ForEach @(

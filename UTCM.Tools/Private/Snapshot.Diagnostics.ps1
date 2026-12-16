@@ -36,7 +36,8 @@ function Assert-UTCMComparableSnapshot {
 
     $message = ("{0} snapshot '{1}' has status '{2}'; comparison requires succeeded snapshots. " +
         "Only partiallySuccessful snapshots can be included with -AllowPartialComparison for investigation; " +
-        "their differences cannot establish reliable drift or absence of drift. {3}") -f
+        "their differences cannot establish reliable drift or absence of drift. {3} " +
+        "This safety requirement began in UTCM.Tools 2.0.0. Migration: https://github.com/therealtadda/M365UTCMPowershell#compare-utcmconfiguration") -f
         $Role, $diagnostic.id, $diagnostic.status, $diagnostic.errorSummary
     $record = [System.Management.Automation.ErrorRecord]::new(
         [System.InvalidOperationException]::new($message),
@@ -61,7 +62,8 @@ function Assert-UTCMMonitorSnapshot {
         return
     }
 
-    $message = ("Snapshot '{0}' has status '{1}'; monitor baselines require a succeeded snapshot. {2}" -f
+    $message = (("Snapshot '{0}' has status '{1}'; monitor baselines require a succeeded snapshot. {2} " +
+        "Resolve the extraction errors and use a succeeded snapshot. This safety requirement began in UTCM.Tools 3.0.0. Migration: https://github.com/therealtadda/M365UTCMPowershell#convertto-utcmmonitorresource") -f
         $diagnostic.id, $diagnostic.status, $diagnostic.errorSummary)
     $record = [System.Management.Automation.ErrorRecord]::new(
         [System.InvalidOperationException]::new($message),
@@ -80,7 +82,8 @@ function Get-UTCMComparisonResource {
     if ($diagnostic.resources.Count -eq 0) {
         throw (("Snapshot '{0}' does not expose its original requested resources. Refusing to infer a reduced " +
             "comparison scope from populated configurationItems. Use Get-UTCMTenantDriftReport with " +
-            "-CompareResources or -ComparePreset to choose an explicit scope.") -f $diagnostic.id)
+            "-CompareResources or -ComparePreset to choose an explicit scope. " +
+            "This scope requirement began in UTCM.Tools 2.0.0. Migration: https://github.com/therealtadda/M365UTCMPowershell#get-utcmtenantdriftreport") -f $diagnostic.id)
     }
     foreach ($resource in $diagnostic.resources) {
         if ($resource -isnot [string] -or [string]::IsNullOrWhiteSpace($resource)) {

@@ -25,7 +25,9 @@ function Resolve-UTCMGraphUri {
     if ($target.Scheme -ne 'https' -or
         $target.Host -ne $endpoint.Host -or $target.Port -ne $endpoint.Port -or
         $target.UserInfo -or $target.Fragment) {
-        throw "Graph request and snapshot download URLs must use the connected HTTPS Graph endpoint ($($endpoint.Authority)), without credentials or fragments. External hosts are not supported."
+        throw ("Graph request and snapshot download URLs must use the connected HTTPS Graph endpoint ($($endpoint.Authority)), without credentials or fragments. " +
+            "External hosts are not supported. Use a supported Graph endpoint and connect to the intended cloud. " +
+            "This restriction began in UTCM.Tools 1.4.1. Details: https://github.com/therealtadda/M365UTCMPowershell/commit/be7557e1efe2c585aedb432ab294e7c7966a920d")
     }
     return $target.AbsoluteUri
 }

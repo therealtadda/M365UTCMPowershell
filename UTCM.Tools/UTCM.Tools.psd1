@@ -1,7 +1,7 @@
 @{
     # Core identity
     RootModule        = 'UTCM.Tools.psm1'
-    ModuleVersion     = '3.2.0'
+    ModuleVersion     = '3.3.0'
     GUID              = 'c8b6d337-2a88-4f7b-b7c0-3e5d21df310a'
     Author            = 'Tadd Axon'
     CompanyName       = 'tadda.org'
@@ -17,6 +17,7 @@
 
     # Exports (explicit — no wildcards, per Gallery best practice)
     FunctionsToExport = @(
+        'Get-UTCMReleaseInfo',
         'Get-UTCMAuthenticationPreference',
         'Set-UTCMAuthenticationPreference',
         'Connect-UTCMGraph',
@@ -79,6 +80,11 @@
             License    = 'BSD-3-Clause'
 
             ReleaseNotes = @'
+3.3.0
+- Discover the installed version's capabilities with Get-UTCMReleaseInfo; interactive explicit imports show a suppressible once-per-session notice.
+- HTML reports have workload tabs, scoped resource-type filters, readable property tables, and System, Light, Dark and Custom themes with Blue or Monochrome accents.
+- Breaking-change diagnostics link to migration guidance. See https://github.com/therealtadda/M365UTCMPowershell#breaking-changes-and-migration.
+
 3.2.0
 - Add reviewed workload and product presets, a combined Agent/Copilot preview preset, and Full and FullWithBeta. Existing presets and defaults are unchanged.
 - Combine snapshot and report presets without duplicate resource types; require explicit beta opt-in for preview selection. Drift reports can set a fresh baseline preset.
@@ -99,7 +105,7 @@
 - Make publishing WhatIf independent of an API key and dependency installation; correct contributor paths.
 
 2.0.0
-- Safety change: comparisons now reject incomplete snapshots by default, before creating a current-state job when the baseline is already partial. Use -AllowPartialComparison only for investigation; warnings and incomplete report banners prevent clean drift conclusions.
+- BREAKING safety change: comparisons now reject incomplete snapshots by default, before creating a current-state job when the baseline is already partial. Resolve extraction errors and use succeeded snapshots. Use -AllowPartialComparison only for investigation; warnings and incomplete report banners prevent clean drift conclusions.
 - Default comparison scope uses the baseline's original requested resources, including empty types. Missing requested-scope metadata requires an explicit comparison preset/resource list rather than silently narrowing coverage.
 - Current-state snapshots share creation, detailed job projection and artifact normalization with the public commands; job reads request evolvable enum members and select resourceLocation/resources/errorDetails.
 - Partial creation/export emits warnings, preserves service errors, and writes diagnostics JSON beside exported snapshots and incomplete drift reports without changing snapshot JSON or CSV shapes.
@@ -112,7 +118,7 @@
 - Fixed named Get-UTCMPreset inspection to use OrderedDictionary-compatible lookup; added offline preset, completion, override, and snapshot-request tests.
 
 1.4.1
-- CSV text cells are spreadsheet-safe by default in snapshot/drift exports and HTML downloads; JSON and displayed values remain unchanged.
+- Compatibility change: CSV text cells are spreadsheet-safe by default in snapshot/drift exports and HTML downloads; JSON and displayed values remain unchanged. Use JSON for exact original text.
 - Report metadata preserves CR/LF/tab characters through HTML parsing so browser CSV/JSON downloads retain the original values.
 - Graph requests validate HTTPS URLs against the connected environment, including pagination and snapshot downloads. External download hosts are rejected.
 - Snapshot downloads consistently use Graph authentication and retry handling; exhausted retries now throw without a final unnecessary sleep.

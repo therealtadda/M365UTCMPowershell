@@ -125,6 +125,14 @@ Use concise, descriptive messages:
   - **PATCH**: bug fixes, internal refactors, doc-only
   - **MINOR**: new non-breaking features
   - **MAJOR**: breaking changes (parameters/behavior)
+- For every release, update the matching manifest release notes (the source for
+  `Get-UTCMReleaseInfo`), README and affected command help with new capabilities.
+- Record compatibility impacts, safe mitigations and stable PR/commit links in
+  `BREAKING-CHANGES.md`; update relevant existing documentation and future GitHub
+  release notes. Do not label safety workarounds as safe when they are not.
+- Add condition-specific migration guidance to relevant errors or warnings when
+  the affected situation can be detected; test unaffected paths and preserve
+  error contracts. Review existing release notes against their tag before edits.
 
 ---
 

@@ -14,6 +14,8 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         JSON/CSV shapes and returned snapshot-file paths are unchanged.
         -IncludeMetadata additionally writes a sensitive, self-contained JSON bundle for
         later comparison, with the original requested scope, tenant, status, and items.
+        For compatibility changes and mitigations, see:
+        https://github.com/therealtadda/M365UTCMPowershell#breaking-changes-and-migration
 
         Output formats (all enabled by default — use -Format to choose a subset):
             JSON — configurationItems array (or full payload with -Raw)

@@ -82,7 +82,8 @@ function Ensure-GraphConnection {
         if ($missing.Count -gt 0) {
             throw (("The existing delegated Graph session is missing required scope(s): {0}. " +
                    "Reconnect explicitly with Connect-MgGraph -Scopes '{1}', preserving your intended tenant and environment. " +
-                   "UTCM.Tools has not replaced the existing connection.") -f ($missing -join ', '), ($Scopes -join "','"))
+                   "UTCM.Tools has not replaced the existing connection. This scope check began in UTCM.Tools 1.4.1. " +
+                   "Details: https://github.com/therealtadda/M365UTCMPowershell/commit/be7557e1efe2c585aedb432ab294e7c7966a920d") -f ($missing -join ', '), ($Scopes -join "','"))
         }
     } catch {
         throw "Failed to ensure Graph connection. $($_.Exception.Message)"

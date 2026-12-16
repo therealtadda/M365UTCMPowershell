@@ -14,13 +14,14 @@ function Invoke-GraphRequestWithRetry {
 
     if ($Method -ne 'GET') {
         if (-not (Get-Command -Name Get-MgRequestContext -ErrorAction SilentlyContinue)) {
-            throw 'Cannot verify Microsoft Graph SDK retry settings for a write. Update Microsoft.Graph.Authentication and set Set-MgRequestContext -MaxRetry 0 before retrying.'
+            throw 'Cannot verify Microsoft Graph SDK retry settings for a write. Update Microsoft.Graph.Authentication and set Set-MgRequestContext -MaxRetry 0 before retrying. This safety requirement began in UTCM.Tools 3.0.0. Migration: https://github.com/therealtadda/M365UTCMPowershell#safe-graph-writes'
         }
         $context = Get-MgRequestContext -ErrorAction Stop
         $sdkRetries = Get-UTCMObjectField $context @('MaxRetry')
         if ($null -eq $sdkRetries -or [int]$sdkRetries -ne 0) {
             throw ('Microsoft Graph SDK automatic retries can repeat writes after an ambiguous failure. ' +
-                'Set-MgRequestContext -MaxRetry 0 before running this command; UTCM.Tools will still retry explicit HTTP 429 responses.')
+                'Set-MgRequestContext -MaxRetry 0 before running this command; UTCM.Tools will still retry explicit HTTP 429 responses. ' +
+                'This safety requirement began in UTCM.Tools 3.0.0; the setting affects all Graph SDK requests in this process. Migration: https://github.com/therealtadda/M365UTCMPowershell#safe-graph-writes')
         }
     }
 

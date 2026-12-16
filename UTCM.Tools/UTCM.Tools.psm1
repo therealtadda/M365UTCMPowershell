@@ -151,6 +151,7 @@ foreach ($file in $publicFiles) {
 # Export ONLY intended public functions
 # ---------------------------
 $publicFunctions = @(
+    'Get-UTCMReleaseInfo',
     'Get-UTCMAuthenticationPreference',
     'Set-UTCMAuthenticationPreference',
     'Connect-UTCMGraph',
@@ -233,6 +234,8 @@ if ($missing.Count -gt 0) {
 # Final export
 Write-Verbose ("Export list: " + ($export -join ', '))
 Export-ModuleMember -Function $export
+
+Show-UTCMReleaseNotice -Invocation $MyInvocation
 
 # ---------------------------
 # Dynamic argument completion for snapshot and reporting preset selectors.

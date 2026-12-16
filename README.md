@@ -34,6 +34,20 @@ It enables:
 > setting also affects other Graph SDK calls in the process. Direct SDK setup calls are
 > not guarded by UTCM.Tools. See [Safe Graph writes](#safe-graph-writes) for details.
 
+## Breaking changes and migration
+
+See the [versioned migration guide](BREAKING-CHANGES.md) for known breaking
+changes, affected workflows, safe mitigations, and historical GitHub references.
+The installed module also provides `Get-UTCMReleaseInfo` for its version and
+new capabilities without connecting to Microsoft Graph.
+
+An explicit interactive import displays a short what's-new notice once per
+PowerShell session. To suppress it before importing, set
+`$env:UTCM_HIDE_RELEASE_NOTICE = '1'`. The notice does not appear for
+noninteractive imports or automatic command discovery and does not change
+your tenant or connection. Remove the environment variable to re-enable it.
+The notice is separate from warnings and errors about affected operations.
+
 ---
 
 ## Permissions
@@ -324,6 +338,15 @@ Get-UTCMTenantDriftReport -SnapshotId $snap.id -CompareToCurrent -Dashboard -Out
 ---
 
 ## Command Reference
+
+### `Get-UTCMReleaseInfo`
+
+Returns the installed version, its release notes, and the migration guide link.
+This command runs locally and requires no authentication.
+
+```powershell
+Get-UTCMReleaseInfo
+```
 
 ### `Connect-UTCMGraph`
 
