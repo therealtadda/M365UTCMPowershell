@@ -31,6 +31,19 @@ Describe "UTCM monitor lifecycle" {
         Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 0 -Exactly -ParameterFilter { $Method -eq 'PATCH' }
     }
 
+    It "Keeps preview monitor validation, update and readback on beta" {
+        Mock -ModuleName UTCM.Tools Get-UTCMMonitor {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; mode = 'monitorOnly' }
+        }
+        Update-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -Status active -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMMonitor -Times 2 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMMonitor -Times 2 -Exactly -ParameterFilter { $ApiVersion -eq 'beta' }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'PATCH' -and $Uri -eq '/beta/admin/configurationManagement/configurationMonitors/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -and
+                $Body.status -eq 'active' -and -not $Body.ContainsKey('mode')
+        }
+    }
+
     It "Rejects a preview baseline on the GA endpoint" {
         $baseline = @{ resources = @(@{ displayName = 'Agent'; resourceType = 'microsoft.agent.sharing'; properties = @{ value = 1 } }) }
         { Update-UTCMMonitor -MonitorId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -Baseline $baseline } |

@@ -7,7 +7,7 @@ function Get-UTCMSnapshot {
 Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 
         Fetches snapshot job metadata from
-        GET /v1.0/admin/configurationManagement/configurationSnapshotJobs/{id}.
+        GET /{apiVersion}/admin/configurationManagement/configurationSnapshotJobs/{id}.
         Optionally includes errorDetails/resourceLocation (-IncludeDetails) or downloads
         the full configuration payload and attaches it as configurationItems (-IncludeItems).
 

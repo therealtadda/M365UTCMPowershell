@@ -235,27 +235,31 @@ Write-Verbose ("Export list: " + ($export -join ', '))
 Export-ModuleMember -Function $export
 
 # ---------------------------
-# Dynamic argument completer for: New-UTCMSnapshot -Preset <TAB>
-# Uses Get-UTCMPreset so it reflects JSON instantly at import time.
+# Dynamic argument completion for snapshot and reporting preset selectors.
 # ---------------------------
 if (-not $script:PresetCompleterRegistered) {
     try {
-        Register-ArgumentCompleter -CommandName 'New-UTCMSnapshot' -ParameterName 'Preset' -ScriptBlock {
+        $presetCompleter = {
             param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
 
             try {
-                $names = Get-UTCMPreset
-                $names |
-                    Where-Object { $_ -like "$wordToComplete*" } |
+                $prefix = $wordToComplete.TrimStart("'", '"')
+                Get-UTCMPreset |
+                    Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
                     ForEach-Object {
+                        $value = if ($_ -match '^[\w+-]+$') { $_ } else { "'" + $_.Replace("'", "''") + "'" }
                         [System.Management.Automation.CompletionResult]::new(
-                            $_, $_, 'ParameterValue', "Preset: $_"
+                            $value, $_, 'ParameterValue', "Preset: $_"
                         )
                     }
             } catch {
                 @()  # never block tab completion
             }
-        } | Out-Null
+        }
+        Register-ArgumentCompleter -CommandName New-UTCMSnapshot -ParameterName Preset -ScriptBlock $presetCompleter
+        Register-ArgumentCompleter -CommandName Get-UTCMPreset -ParameterName Name -ScriptBlock $presetCompleter
+        Register-ArgumentCompleter -CommandName Get-UTCMTenantDriftReport -ParameterName SnapshotPreset -ScriptBlock $presetCompleter
+        Register-ArgumentCompleter -CommandName Get-UTCMTenantDriftReport -ParameterName ComparePreset -ScriptBlock $presetCompleter
         $script:PresetCompleterRegistered = $true
         Write-Verbose "Registered argument completer for New-UTCMSnapshot -Preset."
     }

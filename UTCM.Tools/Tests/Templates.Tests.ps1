@@ -86,6 +86,28 @@ Describe 'Preview configuration templates' {
         Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 0 -Exactly -ParameterFilter { $Method -eq 'POST' }
     }
 
+    It 'Builds both a template and a template version from snapshot items read on beta' {
+        Mock -ModuleName UTCM.Tools Get-UTCMSnapshot {
+            @{
+                id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; status = 'succeeded'
+                configurationItems = @(@{ id = 'one'; displayName = 'Agent'; type = 'microsoft.agent.sharing'; data = @{ enabled = $true } })
+            }
+        }
+        New-UTCMTemplate -DisplayName 'Agent' -SnapshotId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta | Out-Null
+        New-UTCMTemplateVersion -TemplateId 'template-1' -BaselineDisplayName 'Agent' `
+            -SnapshotId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 2 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 2 -Exactly -ParameterFilter { $ApiVersion -eq 'beta' -and $IncludeItems }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -eq '/beta/admin/configurationManagement/configurationTemplates' -and
+                $Body.versions[0].baseline.resources[0].resourceVersion -eq 1
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -eq '/beta/admin/configurationManagement/configurationTemplates/template-1/versions' -and
+                $Body.baseline.resources[0].resourceVersion -eq 1
+        }
+    }
+
     It 'Does not connect or write when preview changes are declined with WhatIf' {
         New-UTCMTemplate -DisplayName 'Preview' -BaselineResources $script:templateResources -ApiVersion beta -WhatIf
         New-UTCMTemplateVersion -TemplateId 'template-1' -BaselineDisplayName 'Preview' `
@@ -103,5 +125,17 @@ Describe 'Preview configuration templates' {
             $Method -eq 'DELETE' -and $Uri -eq '/beta/admin/configurationManagement/configurationTemplates/template-1/versions/2'
         }
         { Remove-UTCMTemplateVersion -TemplateId 'template-1' -Version latest -ApiVersion beta -Confirm:$false } | Should -Throw
+    }
+
+    It 'Uses beta for explicit template rename and deletion' {
+        Update-UTCMTemplate -TemplateId 'template-1' -DisplayName 'Revised' -ApiVersion beta
+        Remove-UTCMTemplate -TemplateId 'template-1' -ApiVersion beta -Confirm:$false
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'PATCH' -and $Uri -eq '/beta/admin/configurationManagement/configurationTemplates/template-1' -and
+                $Body.displayName -eq 'Revised'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'DELETE' -and $Uri -eq '/beta/admin/configurationManagement/configurationTemplates/template-1'
+        }
     }
 }

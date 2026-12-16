@@ -38,7 +38,11 @@ function Ensure-GraphConnection {
             if ($hasTenant -or $deviceCode -or $ProcessScope) {
                 $connectParameters.ContextScope = 'Process'
             }
-            Connect-MgGraph @connectParameters | Out-Null
+            if ($deviceCode) {
+                Connect-MgGraph @connectParameters | Out-Default
+            } else {
+                Connect-MgGraph @connectParameters | Out-Null
+            }
             $context = Get-MgContext -ErrorAction Stop
             if (-not $context) { throw 'Connect-MgGraph did not establish a Graph context.' }
         }

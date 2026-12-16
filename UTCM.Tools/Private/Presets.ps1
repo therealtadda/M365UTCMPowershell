@@ -3,7 +3,7 @@
 # PRIVATE helpers for JSON-backed resource presets used by New-UTCMSnapshot
 #   - Get-UTCMPresetSearchPaths     (where to read JSON presets from)
 #   - Get-UTCMResourcePresets       (load + merge presets)
-#   - Resolve-UTCMResources         (resolve explicit list OR a preset)
+#   - Resolve-UTCMResources         (resolve explicit list or combine presets)
 # Optional (warn-only validator for resource type allow-list coverage):
 #   - Get-UTCMAllowListPath
 #   - Test-UTCMResourceTypes
@@ -169,6 +169,32 @@ function Get-UTCMResourcePresets {
                         }
                     }
                 }
+                if ($fullPath -eq $modulePreset -and $json.PSObject.Properties['shippedPresetGroups']) {
+                    # Derive groups from shipped arrays only, before applying machine/user overrides.
+                    foreach ($group in $json.shippedPresetGroups.PSObject.Properties) {
+                        $prefixes = $group.Value.PSObject.Properties['prefixes']
+                        $members = @(
+                            foreach ($source in $group.Value.include) {
+                                $shipped = $json.presets.PSObject.Properties[$source]
+                                if (-not $shipped) { throw "Shipped preset '$($group.Name)' references unknown preset '$source'." }
+                                foreach ($resource in $shipped.Value) {
+                                    if (-not $prefixes) {
+                                        $resource
+                                        continue
+                                    }
+                                    foreach ($prefix in $prefixes.Value) {
+                                        if ($resource.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                                            $resource
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        if (-not $members) { throw "Shipped preset '$($group.Name)' resolved to an empty resource list." }
+                        $presets[$group.Name] = $members
+                    }
+                }
             } catch {
                 Write-Warning "Failed to load UTCM presets from '$path': $($_.Exception.Message)"
             }
@@ -178,13 +204,13 @@ function Get-UTCMResourcePresets {
     return $presets
 }
 
-# Resolve effective resources from an explicit list or a named preset (backed by JSON).
+# Resolve effective resources from an explicit list or named presets (backed by JSON).
 # OUTPUT: string[] resource identifiers (non-empty)
 function Resolve-UTCMResources {
     [CmdletBinding()]
     param(
         [string[]] $Resources,
-        [string]   $Preset = 'TenantCore',
+        [ValidateNotNullOrEmpty()][string[]] $Preset = @('TenantCore'),
         [string[]] $PresetSearchPaths = (Get-UTCMPresetSearchPaths)
     )
 
@@ -194,18 +220,41 @@ function Resolve-UTCMResources {
 
     $presets = Get-UTCMResourcePresets -SearchPaths $PresetSearchPaths
 
-    # OrderedDictionary has .Contains(key)
-    if (-not $presets.Contains($Preset)) {
-        $known = ($presets.Keys | Sort-Object) -join ', '
-        throw "Unknown preset '$Preset'. Known presets: $known"
-    }
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $resolved = @(
+        foreach ($name in $Preset) {
+            if (-not $presets.Contains($name)) {
+                $known = ($presets.Keys | Sort-Object) -join ', '
+                throw "Preset '$name' not found. Known presets: $known"
+            }
 
-    $resolved = @($presets[$Preset] | ForEach-Object { [string]$_ })
-    if (-not $resolved -or $resolved.Count -eq 0) {
-        throw "Preset '$Preset' resolved to an empty resource list."
-    }
-
+            $members = @($presets[$name] | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if (-not $members) { throw "Preset '$name' resolved to an empty resource list." }
+            foreach ($member in $members) {
+                if ($seen.Add($member)) { $member }
+            }
+        }
+    )
     return $resolved
+}
+
+function Assert-UTCMSnapshotApiVersion {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('v1.0','beta')][string] $ApiVersion,
+        [string[]] $Preset,
+        [string[]] $Resources
+    )
+
+    if ($ApiVersion -eq 'beta') { return }
+    foreach ($name in $Preset) {
+        if ($name -in @('AgentPreview','CopilotPreview','AgentAndCopilotPreview','FullWithBeta')) {
+            throw "Preset '$name' requires the explicit -ApiVersion beta preview opt-in."
+        }
+    }
+    if ($Resources -match '^microsoft\.(agent|copilot)\.') {
+        throw 'Agent and Copilot resources require the explicit -ApiVersion beta preview opt-in.'
+    }
 }
 
 # OPTIONAL (warn-only): validate resource identifiers against a local allow-list JSON

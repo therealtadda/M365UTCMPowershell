@@ -102,6 +102,48 @@
       "microsoft.securityandcompliance.dlpcompliancepolicy",
       "microsoft.securityandcompliance.protectionalert"
     ],
+    "DefenderForOffice365": [
+      "microsoft.exchange.antiphishpolicy",
+      "microsoft.exchange.antiphishrule",
+      "microsoft.exchange.atppolicyforo365",
+      "microsoft.exchange.hostedconnectionfilterpolicy",
+      "microsoft.exchange.hostedcontentfilterpolicy",
+      "microsoft.exchange.hostedcontentfilterrule",
+      "microsoft.exchange.hostedoutboundspamfilterpolicy",
+      "microsoft.exchange.hostedoutboundspamfilterrule",
+      "microsoft.exchange.malwarefilterpolicy",
+      "microsoft.exchange.malwarefilterrule",
+      "microsoft.exchange.quarantinepolicy",
+      "microsoft.exchange.reportsubmissionpolicy",
+      "microsoft.exchange.reportsubmissionrule",
+      "microsoft.exchange.safeattachmentpolicy",
+      "microsoft.exchange.safeattachmentrule",
+      "microsoft.exchange.safelinkspolicy",
+      "microsoft.exchange.safelinksrule"
+    ],
+    "Purview": [
+      "microsoft.securityandcompliance.autosensitivitylabelpolicy",
+      "microsoft.securityandcompliance.caseholdpolicy",
+      "microsoft.securityandcompliance.caseholdrule",
+      "microsoft.securityandcompliance.compliancecase",
+      "microsoft.securityandcompliance.compliancesearch",
+      "microsoft.securityandcompliance.compliancesearchaction",
+      "microsoft.securityandcompliance.compliancetag",
+      "microsoft.securityandcompliance.dlpcompliancepolicy",
+      "microsoft.securityandcompliance.fileplanpropertyauthority",
+      "microsoft.securityandcompliance.fileplanpropertycategory",
+      "microsoft.securityandcompliance.fileplanpropertycitation",
+      "microsoft.securityandcompliance.fileplanpropertydepartment",
+      "microsoft.securityandcompliance.fileplanpropertyreferenceid",
+      "microsoft.securityandcompliance.fileplanpropertysubcategory",
+      "microsoft.securityandcompliance.labelpolicy",
+      "microsoft.securityandcompliance.retentioncompliancepolicy",
+      "microsoft.securityandcompliance.retentioncompliancerule",
+      "microsoft.securityandcompliance.retentioneventtype",
+      "microsoft.securityandcompliance.securityfilter",
+      "microsoft.securityandcompliance.supervisoryreviewpolicy",
+      "microsoft.securityandcompliance.supervisoryreviewrule"
+    ],
     "AllSupported": [
       "microsoft.entra.administrativeunit",
       "microsoft.entra.application",
@@ -348,5 +390,19 @@
       "microsoft.teams.voiceroutingpolicy",
       "microsoft.teams.workloadpolicy"
     ]
+  },
+  "shippedPresetGroups": {
+    "EntraFull": { "include": ["AllSupported"], "prefixes": ["microsoft.entra."] },
+    "ExchangeFull": { "include": ["AllSupported"], "prefixes": ["microsoft.exchange."] },
+    "IntuneFull": { "include": ["AllSupported"], "prefixes": ["microsoft.intune."] },
+    "TeamsFull": { "include": ["AllSupported"], "prefixes": ["microsoft.teams."] },
+    "SecurityAndComplianceFull": { "include": ["AllSupported"], "prefixes": ["microsoft.securityandcompliance."] },
+    "EntraAuthenticationMethods": {
+      "include": ["AllSupported"],
+      "prefixes": ["microsoft.entra.authenticationmethodpolicy", "microsoft.entra.authenticationstrengthpolicy"]
+    },
+    "AgentAndCopilotPreview": { "include": ["AgentPreview", "CopilotPreview"] },
+    "Full": { "include": ["AllSupported"] },
+    "FullWithBeta": { "include": ["AllSupported", "AgentPreview", "CopilotPreview"] }
   }
 }

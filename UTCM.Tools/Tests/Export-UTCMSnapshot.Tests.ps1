@@ -44,6 +44,31 @@ Describe "Export-UTCMSnapshot" {
         $names | Should -Contain "Snapshot-$($script:snap.id).html"
     }
 
+    It "Polls and refreshes the job on beta while preserving the issued artifact URL" {
+        Mock -ModuleName UTCM.Tools Start-Sleep {}
+        $script:jobReads = 0
+        Mock -ModuleName UTCM.Tools Get-UTCMSnapshot {
+            $script:jobReads++
+            switch ($script:jobReads) {
+                1 { @{ id = $script:snap.id; status = 'running' } }
+                2 { @{ id = $script:snap.id; status = 'succeeded'; resourceLocation = $script:snap.resourceLocation } }
+                3 {
+                    @{
+                        id = $script:snap.id; status = 'succeeded'; resourceLocation = $script:snap.resourceLocation
+                        tenantId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'; resources = @('microsoft.exchange.caPolicy')
+                    }
+                }
+            }
+        }
+        $outPaths = @(Export-UTCMSnapshot -Snapshot $script:snap.id -Path $TestDrive -Format JSON -IncludeMetadata -Overwrite -ApiVersion beta)
+        $outPaths | Should -Not -BeNullOrEmpty
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 3 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 3 -Exactly -ParameterFilter { $ApiVersion -eq 'beta' -and $IncludeDetails }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-MgGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq 'https://graph.microsoft.com/v1.0/admin/configurationManagement/test'
+        }
+    }
+
     It "Writes the CSV with the documented columns" {
         $paths = @(Export-UTCMSnapshot -Snapshot $script:snap -Path $TestDrive -Format CSV -Overwrite)
         $csv = (Get-Content -LiteralPath $paths[0] -Raw) -replace "`r`n", "`n"

@@ -8,7 +8,7 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 
         Submits a createSnapshot request to the UTCM API and polls until the job reaches
         a terminal status (succeeded, failed, or partiallySuccessful).
-        Resources can be specified explicitly or via a JSON-backed preset.
+        Resources can be specified explicitly or by combining JSON-backed presets.
         Terminal metadata explicitly includes resources, resourceLocation and errorDetails.
         Partial completion emits a warning but remains available for retrieval and export.
 
@@ -31,13 +31,13 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         Graph API version. Defaults to v1.0; beta is an explicit preview opt-in.
 
     .PARAMETER Resources
-        Explicit UTCM resource identifiers. Overrides -Preset.
+        Explicit UTCM resource identifiers, supplied instead of -Preset.
 
     .PARAMETER Preset
-        Named preset from Presets/resource-presets.json. Default: TenantCore.
-        AllSupported explicitly selects every type in the reviewed snapshot catalogue,
-        excluding known service-rejected types. Workload permissions are still required;
-        selecting this preset does not grant permissions or guarantee complete extraction.
+        One or more named presets. Default: TenantCore. Overlapping resource types are sent
+        once in a single request. Full selects the reviewed v1.0 catalogue; FullWithBeta
+        adds active preview types and requires -ApiVersion beta. Inspect with Get-UTCMPreset.
+        Presets do not grant workload permissions or guarantee complete extraction.
 
     .PARAMETER DisplayName
         Friendly snapshot name (alphanumeric + spaces only; special characters stripped).
@@ -55,7 +55,10 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         New-UTCMSnapshot -Preset ExchangeCore -DisplayName "Exchange Baseline"
 
     .EXAMPLE
-        New-UTCMSnapshot -Preset AllSupported -DisplayName "All Supported Baseline"
+        New-UTCMSnapshot -Preset ExchangeFull,AgentPreview -ApiVersion beta
+
+    .EXAMPLE
+        New-UTCMSnapshot -Preset FullWithBeta -ApiVersion beta
 
     .EXAMPLE
         New-UTCMSnapshot -Resources 'microsoft.exchange.sharedmailbox','microsoft.exchange.transportrule'
@@ -74,13 +77,13 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         [ValidateSet('v1.0','beta')]
         [string] $ApiVersion = 'v1.0',
 
-        # Supply explicit UTCM resource identifiers (overrides -Preset)
+        # Supply explicit UTCM resource identifiers (instead of -Preset)
         [Parameter(ParameterSetName = 'Explicit')]
         [string[]] $Resources,
 
-        # Or pick a JSON-backed preset (see Presets\resource-presets.json)
+        # Or pick JSON-backed presets (see Presets\resource-presets.json)
         [Parameter(ParameterSetName = 'Preset')]
-        [string] $Preset = 'TenantCore',
+        [ValidateNotNullOrEmpty()][string[]] $Preset = @('TenantCore'),
 
         # Friendly metadata
         [string] $DisplayName = $("UTCM Snapshot " + (Get-Date -Format 'yyyyMMdd HHmm')),
@@ -88,10 +91,12 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
     )
 
     # Resolve resources via JSON presets or explicit list, then warn (non-blocking) on unknown types
-    $effectiveResources = Resolve-UTCMResources -Resources $Resources -Preset $Preset
-    if ($ApiVersion -ne 'beta' -and @($effectiveResources | Where-Object { $_ -match '^microsoft\.(agent|copilot)\.' }).Count -gt 0) {
-        throw 'Agent and Copilot resources require the explicit -ApiVersion beta preview opt-in.'
+    $resourceList = [System.Collections.Generic.List[string]]::new()
+    foreach ($resource in @(Resolve-UTCMResources -Resources $Resources -Preset $Preset)) {
+        $resourceList.Add([string]$resource)
     }
+    $effectiveResources = $resourceList.ToArray()
+    Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Preset $Preset -Resources $effectiveResources
     Test-UTCMResourceTypes -Resources $effectiveResources -ApiVersion $ApiVersion | Out-Null
 
     # UTCM API allows only letters, digits, and spaces in displayName
@@ -117,7 +122,6 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
     }
 
     # --- Start the snapshot job (UTCM action endpoint) ---
-    # Correct endpoint: POST /v1.0/admin/configurationManagement/configurationSnapshots/createSnapshot
     $uri = Get-UTCMApiUri -Uri $script:CreateSnapshotActionUri -ApiVersion $ApiVersion
     $job = Invoke-GraphRequestWithRetry -Method 'POST' -Uri $uri -Body $body
     $jobId = [string](Get-UTCMObjectField $job @('id'))

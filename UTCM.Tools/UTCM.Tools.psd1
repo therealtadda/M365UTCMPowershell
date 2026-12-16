@@ -1,7 +1,7 @@
 @{
     # Core identity
     RootModule        = 'UTCM.Tools.psm1'
-    ModuleVersion     = '3.1.0'
+    ModuleVersion     = '3.2.0'
     GUID              = 'c8b6d337-2a88-4f7b-b7c0-3e5d21df310a'
     Author            = 'Tadd Axon'
     CompanyName       = 'tadda.org'
@@ -79,6 +79,11 @@
             License    = 'BSD-3-Clause'
 
             ReleaseNotes = @'
+3.2.0
+- Add reviewed workload and product presets, a combined Agent/Copilot preview preset, and Full and FullWithBeta. Existing presets and defaults are unchanged.
+- Combine snapshot and report presets without duplicate resource types; require explicit beta opt-in for preview selection. Drift reports can set a fresh baseline preset.
+- Add explicit read setup options for Entra administrative units and entitlement management, Intune Windows compliance, and Teams user settings. Snapshot selections never grant permissions.
+
 3.1.0
 - Add module-instance Graph tenant and separate Graph/Exchange sign-in preferences. Existing connections are not switched, and Exchange tenant alignment remains unverified.
 - Add Connect-UTCMGraph for process-scoped, explicitly selected Graph sign-in and ExchangeUseDeviceCode for new Exchange connections; existing authentication defaults remain unchanged. Graph/Exchange tenant alignment is not verified.

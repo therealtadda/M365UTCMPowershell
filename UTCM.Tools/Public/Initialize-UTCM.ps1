@@ -9,6 +9,11 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 Runs Enable-UTCM then Grant-UTCMWorkloadAccess with your chosen workload set.
 Prompts before privileged setup. -WhatIf previews the selected workloads without connecting or making grants.
 
+.PARAMETER Workloads
+Defaults to Entra, Exchange, Intune, SecurityAndCompliance, and Teams. Explicit read options
+are EntraAuthenticationMethods, EntraAdministrativeUnits, EntraEntitlementManagement,
+IntuneWindowsCompliance, TeamsUser, and AgentAndCopilot. See Grant-UTCMWorkloadAccess.
+
 .PARAMETER ExchangeUseDeviceCode
 Use device-code authentication for a new Exchange Online connection. Existing
 usable connections are reused; this does not verify their tenant. Overrides the
@@ -16,10 +21,17 @@ Exchange method preference, including when explicitly false.
 
 .EXAMPLE
 Initialize-UTCM -Workloads Entra,Exchange,Intune,SecurityAndCompliance,Teams
+
+.EXAMPLE
+Initialize-UTCM -Workloads AgentAndCopilot
+
+.EXAMPLE
+Initialize-UTCM -Workloads EntraAuthenticationMethods
 #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
-        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams')]
+        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods',
+            'EntraAdministrativeUnits','EntraEntitlementManagement','IntuneWindowsCompliance','TeamsUser','AgentAndCopilot')]
         [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
         [switch]$ExchangeUseDeviceCode
     )
@@ -29,9 +41,7 @@ Initialize-UTCM -Workloads Entra,Exchange,Intune,SecurityAndCompliance,Teams
     }
 
     try {
-        $scopes = @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All')
-        if ('Teams' -in $Workloads) { $scopes += 'RoleManagement.ReadWrite.Directory' }
-        Ensure-GraphConnection -Scopes $scopes
+        Ensure-GraphConnection -Scopes @(Get-UTCMWorkloadSetupScope -Workloads $Workloads)
         Write-Log -Color Cyan -Message "Initializing UTCM setup..."
         $null = Enable-UTCM -Confirm:$false
         $grantParameters = @{ Workloads = $Workloads; Confirm = $false }

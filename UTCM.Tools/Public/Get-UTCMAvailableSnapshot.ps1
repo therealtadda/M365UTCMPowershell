@@ -6,7 +6,7 @@ function Get-UTCMAvailableSnapshot {
     .DESCRIPTION
 Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 
-        Queries GET /v1.0/admin/configurationManagement/configurationSnapshotJobs with
+        Queries GET /{apiVersion}/admin/configurationManagement/configurationSnapshotJobs with
         optional server-side OData filtering ($filter, $select) and client-side post-filters.
         Returns snapshot job metadata sorted by createdDateTime descending.
 
