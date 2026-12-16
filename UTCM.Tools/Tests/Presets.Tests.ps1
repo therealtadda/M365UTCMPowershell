@@ -44,14 +44,14 @@ Describe 'Reviewed snapshot resource presets' {
         }
     }
 
-    It 'Lists the new preset alongside all existing presets' {
+    It 'Lists all reviewed presets alongside the existing names' {
         $names = @(Get-UTCMPreset)
-        $names.Count | Should -Be 12
-        $names | Should -Contain 'AllSupported'
-        $names | Should -Contain 'TenantCore'
-        $names | Should -Contain 'TeamsCore+Voice'
-        $names | Should -Contain 'AgentPreview'
-        $names | Should -Contain 'CopilotPreview'
+        $names | Should -Be @(
+            'AgentAndCopilotPreview','AgentPreview','AllSupported','CopilotPreview','DefenderForOffice365',
+            'EntraAuthenticationMethods','EntraCore','EntraFull','ExchangeCore','ExchangeFull','Full','FullWithBeta',
+            'IntuneCore','IntuneCore+Roles','IntuneFull','Purview','SecCompCore','SecurityAndComplianceFull',
+            'SecurityCore','TeamsCore','TeamsCore+Voice','TeamsFull','TenantCore'
+        )
     }
 
     It 'Returns the named wrapper and raw resources using ordered-dictionary lookup' {
@@ -97,7 +97,7 @@ Describe 'Reviewed snapshot resource presets' {
     It 'Documents exactly the 27 exclusions and links the document from README' {
         $root = Split-Path (Get-Module UTCM.Tools).ModuleBase -Parent
         $document = Get-Content -LiteralPath (Join-Path $root 'UNSUPPORTED-RESOURCE-TYPES.md') -Raw
-        $documented = @([regex]::Matches($document, '`(microsoft\.[a-z0-9.]+)`') |
+        $documented = @([regex]::Matches($document, '(?m)^- `(microsoft\.[a-z0-9.]+)`\r?$') |
             ForEach-Object { $_.Groups[1].Value })
         $documented.Count | Should -Be 27
         @(Compare-Object $script:excluded $documented).Count | Should -Be 0
@@ -156,10 +156,72 @@ Describe 'Reviewed snapshot resource presets' {
         ($warnings -join ' ') | Should -Match "AllSupported.*overridden"
     }
 
+    It 'Keeps shipped Full and preview aggregates independent of component overrides' {
+        $override = Join-Path $TestDrive 'group-overrides.json'
+        '{"presets":{"AllSupported":["microsoft.entra.securitydefaults"],"AgentPreview":["microsoft.entra.securitydefaults"]}}' |
+            Set-Content -LiteralPath $override
+        $paths = @($script:presetPath, $override)
+        @(Get-UTCMPreset -Name Full -Raw -SearchPaths $paths -WarningAction SilentlyContinue) | Should -Be $script:allResources
+        $fullBeta = @(Get-UTCMPreset -Name FullWithBeta -Raw -SearchPaths $paths -WarningAction SilentlyContinue)
+        $expectedBeta = @(Get-UTCMPreset -Name AllSupported,AgentPreview,CopilotPreview -Raw -SearchPaths @($script:presetPath))
+        $fullBeta | Should -Be $expectedBeta
+    }
+
+    It 'Ships the exact reviewed workload slice for <Name>' -ForEach @(
+        @{ Name = 'EntraFull'; Namespace = 'entra'; Count = 36 }
+        @{ Name = 'ExchangeFull'; Namespace = 'exchange'; Count = 66 }
+        @{ Name = 'IntuneFull'; Namespace = 'intune'; Count = 67 }
+        @{ Name = 'SecurityAndComplianceFull'; Namespace = 'securityandcompliance'; Count = 24 }
+        @{ Name = 'TeamsFull'; Namespace = 'teams'; Count = 51 }
+    ) {
+        $expected = @($script:allResources -like "microsoft.$Namespace.*")
+        $actual = @(Get-UTCMPreset -Name $Name -Raw)
+        $actual.Count | Should -Be $Count
+        $actual | Should -Be $expected
+    }
+
+    It 'Ships the reviewed targeted workload slices and the complete preview union' {
+        $agentCopilot = @(Get-UTCMPreset -Name AgentAndCopilotPreview -Raw)
+        $agentCopilot.Count | Should -Be 22
+        $agentCopilot | Should -Be @(Get-UTCMPreset -Name AgentPreview,CopilotPreview -Raw)
+        $office = @(Get-UTCMPreset -Name DefenderForOffice365 -Raw)
+        $office.Count | Should -Be 17
+        $office | Should -Be @($script:allResources -match '^microsoft\.exchange\.(antiphish|atppolicyforo365|hosted(connection|content|outboundspam)filter|malwarefilter|quarantinepolicy|reportsubmission|safeattachment|safelinks)')
+        $purview = @(Get-UTCMPreset -Name Purview -Raw)
+        $purview.Count | Should -Be 21
+        $purview | Should -Be @($script:allResources -match '^microsoft\.securityandcompliance\.(autosensitivitylabel|casehold|compliance(case|search|tag)|dlpcompliance|fileplanproperty|labelpolicy|retention|securityfilter|supervisoryreview)')
+        $authMethods = @(Get-UTCMPreset -Name EntraAuthenticationMethods -Raw)
+        $authMethods.Count | Should -Be 10
+        $authMethods | Should -Be @($script:allResources -match '^microsoft\.entra\.authentication(method|strength)policy')
+    }
+
+    It 'Combines literal preset names and retains the first spelling and order of overlapping types' {
+        $override = Join-Path $TestDrive 'composition.json'
+        '{"presets":{"First":["MICROSOFT.TEAMS.MEETINGPOLICY","microsoft.entra.securitydefaults"],"Empty":[]}}' |
+            Set-Content -LiteralPath $override
+        $paths = @($script:presetPath, $override)
+        $combined = Get-UTCMPreset -Name First,TeamsCore+Voice -SearchPaths $paths
+        $voice = @(Get-UTCMPreset -Name TeamsCore+Voice -Raw -SearchPaths $paths)
+        $combined.Name | Should -Be @('First','TeamsCore+Voice')
+        $combined.Resources | Should -Be (@('MICROSOFT.TEAMS.MEETINGPOLICY','microsoft.entra.securitydefaults') + @($voice -ne 'microsoft.teams.meetingpolicy'))
+        { Get-UTCMPreset -Name First,Empty -SearchPaths $paths } | Should -Throw "*Preset 'Empty' resolved to an empty*"
+        { Get-UTCMPreset -Name First,Unknown -SearchPaths $paths } | Should -Throw "*Preset 'Unknown' not found*"
+    }
+
     It 'Offers AllSupported through the existing snapshot argument completer' {
         $inputScript = 'New-UTCMSnapshot -Preset All'
         $completion = TabExpansion2 -inputScript $inputScript -cursorColumn $inputScript.Length
         $completion.CompletionMatches.CompletionText | Should -Contain 'AllSupported'
+    }
+
+    It 'Completes a second preset in each preset selector' -ForEach @(
+        @{ InputLine = 'New-UTCMSnapshot -Preset TeamsCore,FullW' }
+        @{ InputLine = 'Get-UTCMPreset -Name TeamsCore,FullW' }
+        @{ InputLine = 'Get-UTCMTenantDriftReport -SnapshotPreset TeamsCore,FullW' }
+        @{ InputLine = 'Get-UTCMTenantDriftReport -ComparePreset TeamsCore,FullW' }
+    ) {
+        (TabExpansion2 -inputScript $InputLine -cursorColumn $InputLine.Length).CompletionMatches.CompletionText |
+            Should -Contain 'FullWithBeta'
     }
 }
 
@@ -231,6 +293,30 @@ Describe 'AllSupported snapshot requests' {
         Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'POST' -and $Uri -match '^/v1\.0/' -and $Body.resources.Count -eq 15
         }
+    }
+
+    It 'Sends the exact full beta selection once even when extra presets overlap' {
+        New-UTCMSnapshot -Preset FullWithBeta,TeamsCore+Voice,CopilotPreview -ApiVersion beta -NoWait -WarningAction Stop | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $expected = @(Get-UTCMPreset -Name Full,AgentPreview,CopilotPreview -Raw)
+            $Method -eq 'POST' -and $Uri -eq '/beta/admin/configurationManagement/configurationSnapshots/createSnapshot' -and
+                $Body.resources.Count -eq 266 -and ($Body.resources -join ',') -ceq ($expected -join ',')
+        }
+    }
+
+    It 'Rejects preview selections before authenticating even when names or members are overridden' {
+        $script:overridePath = Join-Path $TestDrive 'preview-overrides.json'
+        '{"presets":{"FullWithBeta":["microsoft.entra.securitydefaults"],"Custom":["MICROSOFT.AGENT.SHARING"]}}' |
+            Set-Content -LiteralPath $script:overridePath
+        Mock -ModuleName UTCM.Tools Get-UTCMPresetSearchPaths {
+            (Join-Path (Get-Module UTCM.Tools).ModuleBase 'Presets\resource-presets.json'), $script:overridePath
+        }
+        { New-UTCMSnapshot -Preset FullWithBeta,EntraCore -WarningAction SilentlyContinue } | Should -Throw '*-ApiVersion beta*'
+        { New-UTCMSnapshot -Preset Custom } | Should -Throw '*-ApiVersion beta*'
+        { New-UTCMSnapshot -Resources 'microsoft.copilot.videogeneration' } | Should -Throw '*-ApiVersion beta*'
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 0 -Exactly
     }
 
     It 'Does not submit an AllSupported job when ShouldProcess declines creation' {

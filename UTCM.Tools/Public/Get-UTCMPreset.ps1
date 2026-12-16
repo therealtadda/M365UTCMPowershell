@@ -5,10 +5,11 @@ function Get-UTCMPreset {
 
     .DESCRIPTION
         - Lists available preset names (default).
-        - Or returns the resources for a specific preset (as PSCustomObject or raw string[]).
+        - Or combines one or more presets and returns their resources without connecting to Graph.
 
     .PARAMETER Name
-        Name of a preset (e.g., AllSupported, TenantCore, TeamsCore+Voice). If omitted, all names are listed.
+        One or more preset names (e.g., Full, FullWithBeta, TeamsCore+Voice). If omitted,
+        all names are listed. Combined resources retain first-seen order without duplicates.
 
     .PARAMETER Raw
         Return just the string[] of resource identifiers for the preset (no wrapper object).
@@ -29,13 +30,12 @@ function Get-UTCMPreset {
         Get-UTCMPreset -Name 'TeamsCore+Voice' -Raw
 
     .EXAMPLE
-        # Inspect the reviewed all-supported snapshot resource list without connecting to Graph
-        Get-UTCMPreset -Name AllSupported -Raw
+        Get-UTCMPreset -Name EntraFull,TeamsCore -Raw
     #>
     [CmdletBinding(DefaultParameterSetName='List')]
     param(
         [Parameter(ParameterSetName='ByName')]
-        [string] $Name,
+        [ValidateNotNullOrEmpty()][string[]] $Name,
 
         [Parameter(ParameterSetName='ByName')]
         [switch] $Raw,
@@ -43,27 +43,21 @@ function Get-UTCMPreset {
         [string[]] $SearchPaths
     )
 
-    # Use the PSM's internal loader (module scope)
     if (-not $SearchPaths) { $SearchPaths = (Get-UTCMPresetSearchPaths) }
-    $presets = Get-UTCMResourcePresets -SearchPaths $SearchPaths
 
-    if ($PSCmdlet.ParameterSetName -eq 'List' -and -not $Name) {
+    if ($PSCmdlet.ParameterSetName -eq 'List') {
+        $presets = Get-UTCMResourcePresets -SearchPaths $SearchPaths
         return ($presets.Keys | Sort-Object)
     }
 
-    if (-not $presets.Contains($Name)) {
-        $known = ($presets.Keys | Sort-Object) -join ', '
-        throw "Preset '$Name' not found. Known presets: $known"
-    }
-
-    $resources = $presets[$Name]
+    $resources = @(Resolve-UTCMResources -Preset $Name -PresetSearchPaths $SearchPaths)
 
     if ($Raw) {
         return $resources
     }
 
     [pscustomobject]@{
-        Name      = $Name
+        Name      = if ($Name.Count -eq 1) { $Name[0] } else { $Name }
         Resources = $resources
     }
 }

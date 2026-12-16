@@ -103,6 +103,11 @@ Invoke-ScriptAnalyzer -Path .\UTCM.Tools -Recurse
 
 > Tests must **not** require real Graph connectivity. Mock `Invoke-GraphRequestWithRetry`, `Ensure-GraphConnection`, etc.
 
+For TCM changes, keep the selected API version through nested requests while
+leaving service-issued continuation and download URLs intact. Validate preset
+membership and permission changes offline; use the [snapshot coverage record](UNSUPPORTED-RESOURCE-TYPES.md#maintaining-the-catalogue)
+to distinguish documentation, request acceptance, and successful extraction.
+
 ---
 
 ## Commit Messages

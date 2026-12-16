@@ -36,6 +36,13 @@ Describe "New-UTCMDriftReport contract" {
         $res.Opened | Should -BeFalse
     }
 
+    It "Uses beta when retrieving report baseline metadata" {
+        New-UTCMDriftReport -Diff $script:diff -SnapshotId $script:sid -OutputPath $TestDrive -ApiVersion beta | Out-Null
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 1 -Exactly -ParameterFilter {
+            $SnapshotId -eq $script:sid -and $IncludeDetails -and $ApiVersion -eq 'beta'
+        }
+    }
+
     It "Writes the CSV with the documented columns and one row per diff row" {
         $res = New-UTCMDriftReport -Diff $script:diff -SnapshotId $script:sid -OutputPath $TestDrive
         $csv = (Get-Content -LiteralPath $res.CsvPath -Raw) -replace "`r`n", "`n"

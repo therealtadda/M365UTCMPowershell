@@ -29,6 +29,21 @@ Describe "Get-UTCMAvailableSnapshot" {
         $json | Should -Match '"id":\s*"2"'
     }
 
+    It "Uses beta for job listing and detailed retrieval without changing the Graph context" {
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -ParameterFilter { $Uri -like '*/configurationSnapshotJobs/*' } {
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; status = 'succeeded' }
+        }
+        Get-UTCMAvailableSnapshot -ApiVersion beta | Out-Null
+        $job = Get-UTCMSnapshot -SnapshotId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -IncludeDetails -ApiVersion beta
+        $job.status | Should -Be 'succeeded'
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Uri -match '^/beta/admin/configurationManagement/configurationSnapshotJobs(?:\?|$)'
+        }
+        Should -Invoke -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Uri -like '/beta/admin/configurationManagement/configurationSnapshotJobs/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?*'
+        }
+    }
+
     It "Continues paging until Top downloadable snapshots are found" {
         $script:snapshotPage = 0
         Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry {

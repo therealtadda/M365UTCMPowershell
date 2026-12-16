@@ -23,6 +23,10 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
     .PARAMETER CreateSnapshot
         Create a fresh baseline snapshot before comparing.
 
+    .PARAMETER SnapshotPreset
+        One or more presets for the baseline created with -CreateSnapshot.
+        Default: TenantCore. Preview selections require -ApiVersion beta.
+
     .PARAMETER SnapshotId
         GUID of an existing baseline snapshot. If omitted, an interactive menu is shown.
 
@@ -30,7 +34,8 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         Create a current-state snapshot and compare it to the baseline.
 
     .PARAMETER ComparePreset
-        Named preset for the current-state snapshot resources (e.g. ExchangeCore, TenantCore).
+        One or more presets for the current-state snapshot. Overlapping types are included
+        once. -CompareResources takes precedence. Preview selections require -ApiVersion beta.
 
     .PARAMETER CompareResources
         Explicit resource identifiers for the current-state snapshot.
@@ -81,6 +86,9 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
     .EXAMPLE
         # Compare using a specific preset
         Get-UTCMTenantDriftReport -SnapshotId $id -CompareToCurrent -ComparePreset ExchangeCore -Dashboard
+
+    .EXAMPLE
+        Get-UTCMTenantDriftReport -CreateSnapshot -SnapshotPreset FullWithBeta -CompareToCurrent -ApiVersion beta -NoPrompt
     #>
     [CmdletBinding()]
     param(
@@ -116,11 +124,31 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 
         # Resources for the "current" comparison snapshot.
         # -CompareResources: explicit resource identifiers (overrides preset & baseline).
-        # -ComparePreset: named preset from resource-presets.json.
+        # -ComparePreset: named presets from resource-presets.json.
         # If neither is specified, defaults to the same resource types as the baseline.
-        [string] $ComparePreset,
-        [string[]] $CompareResources
+        [string[]] $ComparePreset,
+        [string[]] $CompareResources,
+
+        [ValidateNotNullOrEmpty()][string[]] $SnapshotPreset
     )
+
+    $snapshotResources = $null
+    if ($PSBoundParameters.ContainsKey('SnapshotPreset')) {
+        if (-not $CreateSnapshot -or $ListSnapshots) { throw '-SnapshotPreset requires -CreateSnapshot without -ListSnapshots.' }
+        $snapshotResources = @(Resolve-UTCMResources -Preset $SnapshotPreset)
+        Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Preset $SnapshotPreset -Resources $snapshotResources
+    }
+
+    $compResources = $null
+    if ($CompareToCurrent -and -not $ListSnapshots) {
+        if ($CompareResources) {
+            $compResources = $CompareResources
+            Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Resources $compResources
+        } elseif ($PSBoundParameters.ContainsKey('ComparePreset')) {
+            $compResources = @(Resolve-UTCMResources -Preset $ComparePreset)
+            Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Preset $ComparePreset -Resources $compResources
+        }
+    }
 
     # Ensure Graph session (scope list is passed through for consistency with your module)
     if (Get-Command -Name Ensure-GraphConnection -ErrorAction SilentlyContinue) {
@@ -164,11 +192,12 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         $SnapshotId = $snapshots[$selection - 1].id
     }
 
-    # Create a fresh snapshot (uses module defaults, e.g., 'TenantCore' preset).
+    # Create a fresh snapshot with the selected baseline scope or the module default.
     if ($CreateSnapshot) {
         # New-UTCMSnapshot returns the final job object (status + resourceLocation).
         $snapshotParams = @{ PollingIntervalSeconds = $PollingIntervalSeconds; ApiVersion = $ApiVersion }
         if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $snapshotParams.TimeoutSeconds = $TimeoutSeconds }
+        if ($snapshotResources) { $snapshotParams.Resources = $snapshotResources }
         $job = New-UTCMSnapshot @snapshotParams
         if ($job.status -notin @('succeeded','partiallySuccessful')) {
             $errors = $null
@@ -206,18 +235,6 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
             throw "Compare-UTCMConfiguration is not available in this module."
         }
 
-        # ── Resolve resources for the current-state snapshot ──────────────
-        $compResources = $null
-
-        if ($CompareResources -and $CompareResources.Count -gt 0) {
-            # Explicit resource list wins
-            $compResources = $CompareResources
-        }
-        elseif ($ComparePreset) {
-            # Named preset
-            $compResources = Resolve-UTCMResources -Preset $ComparePreset
-        }
-
         if (-not $compResources) {
             $baselineResources = @(Get-UTCMComparisonResource -Snapshot $baseline)
 
@@ -240,7 +257,8 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
                     $idx = $choice -as [int]
                     if ($idx -ge 1 -and $idx -le $presetNames.Count) {
                         $selectedPreset = $presetNames[$idx - 1]
-                        $compResources  = @($presets[$selectedPreset])
+                        $compResources  = @(Resolve-UTCMResources -Preset $selectedPreset)
+                        Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Preset $selectedPreset -Resources $compResources
                         Write-Host ("Using preset '{0}' for comparison." -f $selectedPreset) -ForegroundColor Green
                     } else {
                         Write-Warning "Invalid selection — using same resources as baseline."
@@ -256,6 +274,7 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
         if (-not $compResources -or $compResources.Count -eq 0) {
             throw "Could not determine resources for current-state comparison."
         }
+        Assert-UTCMSnapshotApiVersion -ApiVersion $ApiVersion -Resources $compResources
 
         $baseline = Get-UTCMSnapshot -SnapshotId $SnapshotId -IncludeItems -ApiVersion $ApiVersion
         Assert-UTCMComparableSnapshot -Snapshot $baseline -Role 'Baseline' -AllowPartialComparison:$AllowPartialComparison

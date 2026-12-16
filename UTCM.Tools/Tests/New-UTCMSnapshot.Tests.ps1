@@ -49,6 +49,19 @@ Describe "New-UTCMSnapshot" {
         }
     }
 
+    It "Materializes preset resources as plain strings for Graph request serialization" {
+        $script:capturedSnapshotBody = $null
+        Mock -ModuleName UTCM.Tools Invoke-GraphRequestWithRetry -ParameterFilter { $Method -eq 'POST' } {
+            $script:capturedSnapshotBody = $Body
+            @{ id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
+        }
+
+        New-UTCMSnapshot -Preset FullWithBeta -ApiVersion beta -NoWait | Out-Null
+
+        $script:capturedSnapshotBody.resources.GetType() | Should -Be ([string[]])
+        $script:capturedSnapshotBody.resources.Count | Should -Be 266
+    }
+
     It "Reports the job ID and last status when waiting times out" {
         Mock -ModuleName UTCM.Tools Get-UTCMSnapshot {
             [System.Threading.Thread]::Sleep(1100)

@@ -1,7 +1,7 @@
 function Grant-UTCMWorkloadAccess {
 <#
 .SYNOPSIS
-Grants the UTCM service principal the minimum rights needed to READ tenant configuration across selected workloads.
+Grants starter workload access or explicit resource-specific read access to the UTCM service principal.
 
 .DESCRIPTION
 Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
@@ -9,9 +9,11 @@ Sign-in preferences: Get-Help Set-UTCMAuthenticationPreference.
 Assigns Graph app roles plus — for Exchange-backed workloads — Exchange Online RBAC management role
 assignments scoped exclusively to the UTCM service principal.  No tenant-wide Entra directory roles are used for Exchange or S&C workloads.
 Teams requires the Global Reader Entra directory role (per official UTCM Teams resource docs).
+Broader snapshots may require other resource-specific grants. Snapshot presets never grant permissions.
 Prompts before granting the selected workload permissions. -WhatIf does not connect or make changes.
 The delegated setup scopes are Application.ReadWrite.All (also permits creating a missing UTCM
-principal) and AppRoleAssignment.ReadWrite.All, plus RoleManagement.ReadWrite.Directory for Teams.
+principal) and AppRoleAssignment.ReadWrite.All, plus RoleManagement.ReadWrite.Directory only
+when the selected workload options assign an Entra directory role.
 
 Permission strategy per workload:
 
@@ -19,7 +21,13 @@ Permission strategy per workload:
           (Conditional Access policies & directory objects)                                              # [2]
 
 - EntraAuthenticationMethods: Graph application role Policy.Read.AuthenticationMethod for
-                              authentication strength and method policies; selected explicitly only.   # [11]
+                              authentication strength and method policies.                            # [11]
+                              Several method resources also require Group.Read.All.
+
+- EntraAdministrativeUnits: AdministrativeUnit.Read.All and RoleManagement.Read.Directory,
+                            plus Entra Security Reader.                                               # [12]
+
+- EntraEntitlementManagement: EntitlementManagement.Read.All plus Entra Security Reader.              # [12]
 
 - Exchange:  Graph app role Exchange.ManageAsApp (app-only EXO authentication)                          # [3][4]
              + EXO RBAC roles View-Only Configuration & View-Only Recipients                            # [9]
@@ -30,6 +38,9 @@ Permission strategy per workload:
            DeviceManagementServiceConfig.Read.All, Group.Read.All
            (covers device categories, app policies, enrollment, compliance, autopilot, etc.)
 
+- IntuneWindowsCompliance: Group.Read.All, DeviceManagementConfiguration.Read.All, and
+                           DeviceManagementScripts.Read.All.                                         # [13]
+
 - SecurityAndCompliance:  Exchange.ManageAsApp + InformationProtectionConfig.Read.All                   # [6]
                           + Directory.Read.All
                           + EXO RBAC roles View-Only Configuration & Security Reader (EXO role, NOT
@@ -37,6 +48,8 @@ Permission strategy per workload:
 
 - Teams:  Graph app roles Organization.Read.All + TeamSettings.Read.All                                 # [7][8]
           + Entra directory role Global Reader (required by UTCM for all Teams resources)                # [10]
+
+- TeamsUser: Organization.Read.All and Team.ReadBasic.All plus Entra Global Reader.                     # [10]
 
 - AgentAndCopilot: Graph application role CopilotPolicySettings.Read for beta
                    Agent and Copilot snapshots and monitors; selected explicitly only.                  # [1]
@@ -54,12 +67,16 @@ References:
       https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac
   [10] https://learn.microsoft.com/en-us/graph/utcm-teams-resources
   [11] https://learn.microsoft.com/en-us/graph/utcm-entra-resources#authenticationstrengthpolicy-resource-type
+  [12] https://learn.microsoft.com/en-us/graph/utcm-entra-resources
+  [13] https://learn.microsoft.com/en-us/graph/utcm-intune-resources#devicecompliancepolicywindows10-resource-type
 
 .PARAMETER Workloads
-One or more of: Entra, Exchange, Intune, SecurityAndCompliance, Teams,
-EntraAuthenticationMethods, AgentAndCopilot.
-The default remains Entra, Exchange, Intune, SecurityAndCompliance, and Teams.
-EntraAuthenticationMethods and AgentAndCopilot must be explicitly selected.
+Defaults to Entra, Exchange, Intune, SecurityAndCompliance, and Teams.
+Explicit read options: EntraAuthenticationMethods, EntraAdministrativeUnits,
+EntraEntitlementManagement, IntuneWindowsCompliance, TeamsUser, and AgentAndCopilot.
+EntraAdministrativeUnits and EntraEntitlementManagement assign Entra Security Reader.
+TeamsUser assigns Entra Global Reader. Directory role assignment also requires
+delegated RoleManagement.ReadWrite.Directory and a supported administrator role.
 
 .PARAMETER ExchangeUseDeviceCode
 Use device-code authentication for a new Exchange Online connection instead of
@@ -79,23 +96,23 @@ Grant-UTCMWorkloadAccess -Workloads Exchange
 Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot
 
 .EXAMPLE
-# Grant read access for authentication strength and method policies
-Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
+# Preview the read grants for Entra administrative units and Intune Windows compliance
+Grant-UTCMWorkloadAccess -Workloads EntraAdministrativeUnits,IntuneWindowsCompliance -WhatIf
 #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
-        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods','AgentAndCopilot')]
+        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods',
+            'EntraAdministrativeUnits','EntraEntitlementManagement','IntuneWindowsCompliance','TeamsUser','AgentAndCopilot')]
         [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
         [switch]$ExchangeUseDeviceCode
     )
 
+    $directoryRoles = @(Get-UTCMWorkloadDirectoryRole -Workloads $Workloads)
     $action = 'Grant workload app roles and applicable Exchange RBAC permissions'
-    if ('Teams' -in $Workloads) { $action += ' and the Entra Global Reader role' }
+    if ($directoryRoles) { $action += " and Entra directory roles: $($directoryRoles -join ', ')" }
     if (-not $PSCmdlet.ShouldProcess("UTCM service principal; workloads: $($Workloads -join ', ')", $action)) { return }
 
-    $scopes = @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All')
-    if ('Teams' -in $Workloads) { $scopes += 'RoleManagement.ReadWrite.Directory' }
-    Ensure-GraphConnection -Scopes $scopes
+    Ensure-GraphConnection -Scopes @(Get-UTCMWorkloadSetupScope -Workloads $Workloads)
     $useExchangeDeviceCode = if ($PSBoundParameters.ContainsKey('ExchangeUseDeviceCode')) {
         $ExchangeUseDeviceCode.IsPresent
     } else {
@@ -208,7 +225,7 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
         }
     }
 
-    # Assign Entra directory roles (only for workloads that require them — currently Teams only)
+    # Assign the applicable Entra directory role, not an Exchange management role.
     function _Ensure-DirectoryRoleMember {
         param([string]$RoleDisplayName, [string]$PrincipalObjectId)
 
@@ -257,6 +274,13 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
         'EntraAuthenticationMethods' = @(
             @{ ResourceAppId = $graphAppId; RoleValue = 'Policy.Read.AuthenticationMethod' }
         )
+        'EntraAdministrativeUnits' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'AdministrativeUnit.Read.All' }
+            @{ ResourceAppId = $graphAppId; RoleValue = 'RoleManagement.Read.Directory' }
+        )
+        'EntraEntitlementManagement' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'EntitlementManagement.Read.All' }
+        )
         'Exchange' = @(
             @{ ResourceAppId = $exoAppId;   RoleValue = 'Exchange.ManageAsApp' } # EXO app-only auth   [3][4]
         )
@@ -268,6 +292,11 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
             @{ ResourceAppId = $graphAppId; RoleValue = 'DeviceManagementServiceConfig.Read.All'},       # enrollment/autopilot
             @{ ResourceAppId = $graphAppId; RoleValue = 'Group.Read.All'}                                # group assignments
         )
+        'IntuneWindowsCompliance' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'Group.Read.All' }
+            @{ ResourceAppId = $graphAppId; RoleValue = 'DeviceManagementConfiguration.Read.All' }
+            @{ ResourceAppId = $graphAppId; RoleValue = 'DeviceManagementScripts.Read.All' }
+        )
         'SecurityAndCompliance' = @(
             @{ ResourceAppId = $exoAppId;   RoleValue = 'Exchange.ManageAsApp' },                       # S&C EXO auth [6]
             @{ ResourceAppId = $graphAppId; RoleValue = 'InformationProtectionConfig.Read.All'},         # Purview
@@ -277,15 +306,13 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
             @{ ResourceAppId = $graphAppId; RoleValue = 'Organization.Read.All' },                      # org settings
             @{ ResourceAppId = $graphAppId; RoleValue = 'TeamSettings.Read.All' }                       # Teams admin  [7][8]
         )
+        'TeamsUser' = @(
+            @{ ResourceAppId = $graphAppId; RoleValue = 'Organization.Read.All' }
+            @{ ResourceAppId = $graphAppId; RoleValue = 'Team.ReadBasic.All' }
+        )
         'AgentAndCopilot' = @(
             @{ ResourceAppId = $graphAppId; RoleValue = 'CopilotPolicySettings.Read' }
         )
-    }
-
-    # ── Workload → Entra directory role mapping ───────────────────
-    # Only Teams requires a directory role — all Teams UTCM resources mandate Global Reader [10]
-    $directoryRoleMap = @{
-        'Teams' = @('Global Reader')
     }
 
     # ── Workload → EXO RBAC management role mapping ───────────────
@@ -293,7 +320,7 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
     # Per https://learn.microsoft.com/en-us/graph/utcm-exchange-resources:
     #   sharedMailbox  → View-Only Recipients, Mail Recipients
     #   transportRule  → View-Only Configuration, Transport Rules, Security Reader (EXO role)
-    # We grant the superset that covers all Exchange + S&C UTCM resource types for read.
+    # These are the existing starter grants, not a complete set for all resources.
     $exoRbacMap = @{
         'Exchange' = @(
             'View-Only Configuration',    # transport rules, org config, connectors, policies
@@ -306,28 +333,29 @@ Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
     }
 
     try {
+        $seenAppRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $seenExchangeRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($wl in $Workloads) {
             Write-Log -Color Cyan -Message "Granting UTCM access for workload: $wl"
 
             # Grant Graph / EXO app roles
             foreach ($grant in $map[$wl]) {
-                _Grant-AppRole -PrincipalObjectId $utcm.Id -ResourceAppId $grant.ResourceAppId -RoleValue $grant.RoleValue
+                if ($seenAppRoles.Add("$($grant.ResourceAppId):$($grant.RoleValue)")) {
+                    _Grant-AppRole -PrincipalObjectId $utcm.Id -ResourceAppId $grant.ResourceAppId -RoleValue $grant.RoleValue
+                }
             }
 
             # Grant EXO RBAC management roles (Exchange and S&C workloads only)
-            if ($exoRbacMap.ContainsKey($wl)) {
+            $managementRoles = @($exoRbacMap[$wl] | Where-Object { $_ -and $seenExchangeRoles.Add($_) })
+            if ($managementRoles) {
                 Write-Log -Color Cyan -Message "Configuring Exchange Online RBAC roles for workload: $wl"
                 _Grant-ExoRbacRoles -AppId $utcmAppId -ObjectId $utcm.Id `
                     -DisplayName 'Unified Tenant Configuration Management' `
-                    -ManagementRoles $exoRbacMap[$wl] -UseDeviceCode:$useExchangeDeviceCode
+                    -ManagementRoles $managementRoles -UseDeviceCode:$useExchangeDeviceCode
             }
-
-            # Grant Entra directory roles (Teams only)
-            if ($directoryRoleMap.ContainsKey($wl)) {
-                foreach ($roleName in $directoryRoleMap[$wl]) {
-                    _Ensure-DirectoryRoleMember -RoleDisplayName $roleName -PrincipalObjectId $utcm.Id
-                }
-            }
+        }
+        foreach ($roleName in $directoryRoles) {
+            _Ensure-DirectoryRoleMember -RoleDisplayName $roleName -PrincipalObjectId $utcm.Id
         }
 
         Write-Log -Color Green -Message ("UTCM workload access granted for: " + ($Workloads -join ', '))

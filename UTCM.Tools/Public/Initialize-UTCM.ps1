@@ -10,9 +10,9 @@ Runs Enable-UTCM then Grant-UTCMWorkloadAccess with your chosen workload set.
 Prompts before privileged setup. -WhatIf previews the selected workloads without connecting or making grants.
 
 .PARAMETER Workloads
-Workloads to configure. EntraAuthenticationMethods grants authentication method policy read access,
-and AgentAndCopilot grants preview read access, only when explicitly selected. The default remains
-Entra, Exchange, Intune, SecurityAndCompliance, and Teams.
+Defaults to Entra, Exchange, Intune, SecurityAndCompliance, and Teams. Explicit read options
+are EntraAuthenticationMethods, EntraAdministrativeUnits, EntraEntitlementManagement,
+IntuneWindowsCompliance, TeamsUser, and AgentAndCopilot. See Grant-UTCMWorkloadAccess.
 
 .PARAMETER ExchangeUseDeviceCode
 Use device-code authentication for a new Exchange Online connection. Existing
@@ -30,7 +30,8 @@ Initialize-UTCM -Workloads EntraAuthenticationMethods
 #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param(
-        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods','AgentAndCopilot')]
+        [ValidateSet('Entra','Exchange','Intune','SecurityAndCompliance','Teams','EntraAuthenticationMethods',
+            'EntraAdministrativeUnits','EntraEntitlementManagement','IntuneWindowsCompliance','TeamsUser','AgentAndCopilot')]
         [string[]]$Workloads = @('Entra','Exchange','Intune','SecurityAndCompliance','Teams'),
         [switch]$ExchangeUseDeviceCode
     )
@@ -40,9 +41,7 @@ Initialize-UTCM -Workloads EntraAuthenticationMethods
     }
 
     try {
-        $scopes = @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All')
-        if ('Teams' -in $Workloads) { $scopes += 'RoleManagement.ReadWrite.Directory' }
-        Ensure-GraphConnection -Scopes $scopes
+        Ensure-GraphConnection -Scopes @(Get-UTCMWorkloadSetupScope -Workloads $Workloads)
         Write-Log -Color Cyan -Message "Initializing UTCM setup..."
         $null = Enable-UTCM -Confirm:$false
         $grantParameters = @{ Workloads = $Workloads; Confirm = $false }

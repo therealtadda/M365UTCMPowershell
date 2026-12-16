@@ -43,14 +43,20 @@ Describe "Get-UTCMTenantDriftReport (orchestrator) with bind-time validation" {
 
     It "Passes preview routing and the timeout through creation, comparison, and export" {
         Mock -ModuleName UTCM.Tools Export-UTCMSnapshot {}
-        Get-UTCMTenantDriftReport -CreateSnapshot -CompareToCurrent -ExportJson -NoPrompt `
+        Mock -ModuleName UTCM.Tools Get-UTCMPresetSearchPaths {
+            Join-Path (Get-Module UTCM.Tools).ModuleBase 'Presets\resource-presets.json'
+        }
+        Get-UTCMTenantDriftReport -CreateSnapshot -SnapshotPreset Full,AgentPreview `
+            -CompareToCurrent -ComparePreset AgentAndCopilotPreview,AgentPreview -ExportJson -Dashboard -NoPrompt `
             -ApiVersion beta -TimeoutSeconds 42 | Out-Null
 
         Should -Invoke -ModuleName UTCM.Tools New-UTCMSnapshot -Times 1 -Exactly -ParameterFilter {
-            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
+            $expected = @(Get-UTCMPreset -Name Full,AgentPreview -Raw)
+            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42 -and ($Resources -join ',') -ceq ($expected -join ',')
         }
         Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 1 -Exactly -ParameterFilter {
-            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
+            $expected = @(Get-UTCMPreset -Name AgentAndCopilotPreview -Raw)
+            $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42 -and ($Resources -join ',') -ceq ($expected -join ',')
         }
         Should -Invoke -ModuleName UTCM.Tools Export-UTCMSnapshot -Times 1 -Exactly -ParameterFilter {
             $ApiVersion -eq 'beta' -and $TimeoutSeconds -eq 42
@@ -58,6 +64,19 @@ Describe "Get-UTCMTenantDriftReport (orchestrator) with bind-time validation" {
         Should -Invoke -ModuleName UTCM.Tools Get-UTCMSnapshot -Times 0 -Exactly -ParameterFilter {
             $ApiVersion -ne 'beta'
         }
+        Should -Invoke -ModuleName UTCM.Tools New-UTCMDriftReport -Times 1 -Exactly -ParameterFilter { $ApiVersion -eq 'beta' }
+    }
+
+    It 'Rejects invalid baseline and preview comparison presets before connecting or creating either job' {
+        Mock -ModuleName UTCM.Tools Get-UTCMPresetSearchPaths {
+            Join-Path (Get-Module UTCM.Tools).ModuleBase 'Presets\resource-presets.json'
+        }
+        { Get-UTCMTenantDriftReport -CreateSnapshot -SnapshotPreset Unknown -NoPrompt } | Should -Throw "*Preset 'Unknown' not found*"
+        { Get-UTCMTenantDriftReport -CreateSnapshot -CompareToCurrent -ComparePreset EntraCore,FullWithBeta -NoPrompt } |
+            Should -Throw '*-ApiVersion beta*'
+        Should -Invoke -ModuleName UTCM.Tools Ensure-GraphConnection -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools New-UTCMSnapshot -Times 0 -Exactly
+        Should -Invoke -ModuleName UTCM.Tools Get-UTCMCurrentStateSnapshot -Times 0 -Exactly
     }
 
     It "Throws when no snapshot and -NoPrompt set (no interactive selection)" {

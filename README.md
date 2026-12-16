@@ -56,7 +56,10 @@ Connect-MgGraph -Scopes "ConfigurationMonitoring.Read.All"
 
 > **For setup / `Initialize-UTCM`:** `Application.ReadWrite.All` and
 > `AppRoleAssignment.ReadWrite.All` are required. `RoleManagement.ReadWrite.Directory`
-> is requested only when Teams is selected, to assign the `Global Reader` directory role.
+> is requested only when a selected workload needs an Entra directory role: `Teams` or
+> `TeamsUser` (`Global Reader`), or `EntraAdministrativeUnits` or `EntraEntitlementManagement`
+> (`Security Reader`). The signed-in operator also needs a supported role, such as
+> Privileged Role Administrator, to assign those directory roles.
 > `Directory.ReadWrite.All` is not requested. These are the operator's delegated scopes,
 > not the workload application permissions assigned to the UTCM service principal.
 
@@ -130,19 +133,20 @@ helper and are not protected by this write guard.
 ### UTCM Service Principal Permissions
 
 The UTCM service principal (`03b07b79-c5bc-4b5e-9bfa-13acf4a99998`) requires
-workload-specific permissions. Use `Grant-UTCMWorkloadAccess` to assign them.
+workload-specific permissions. `Grant-UTCMWorkloadAccess` assigns the starter roles
+below or the [explicit resource read grants](#grant-utcmworkloadaccess). Neither is
+a guarantee of coverage for every type in a full preset. Consult the workload guides
+for effective resource-specific requirements.
 
 #### Graph App Roles
 
 | Workload | Graph App Roles |
 |---|---|
 | **Entra** | `Policy.Read.All`, `Directory.Read.All` |
-| **EntraAuthenticationMethods** (opt-in) | `Policy.Read.AuthenticationMethod` |
 | **Exchange** | `Exchange.ManageAsApp` (on Office 365 Exchange Online resource) |
 | **Intune** | `DeviceManagementConfiguration.Read.All`, `DeviceManagementRBAC.Read.All`, `DeviceManagementManagedDevices.Read.All`, `DeviceManagementApps.Read.All`, `DeviceManagementServiceConfig.Read.All`, `Group.Read.All` |
 | **Security & Compliance** | `Exchange.ManageAsApp`, `InformationProtectionConfig.Read.All`, `Directory.Read.All` |
 | **Teams** | `Organization.Read.All`, `TeamSettings.Read.All` |
-| **AgentAndCopilot** (opt-in) | `CopilotPolicySettings.Read` |
 
 #### Exchange Online RBAC Roles (scoped to the SP via `-App`)
 
@@ -161,8 +165,8 @@ workload-specific permissions. Use `Grant-UTCMWorkloadAccess` to assign them.
 |---|---|---|
 | **Teams** | `Global Reader` | Required by all UTCM Teams resources per [official docs](https://learn.microsoft.com/en-us/graph/utcm-teams-resources) |
 
-> `Global Reader` is the only tenant-wide directory role used. It is required for Teams
-> and there is no lesser alternative in the current UTCM API.
+> The existing default setup assigns `Global Reader` for Teams. The explicit
+> Entra resource options below separately assign Entra `Security Reader`.
 
 #### Required Modules
 
@@ -359,26 +363,43 @@ Enable-UTCM
 
 ### `Grant-UTCMWorkloadAccess`
 
-Grants the UTCM service principal minimum read-level access across selected workloads.
+Grants starter permissions or specific opt-in read permissions to the UTCM service
+principal. The five starter options are the default; extra permissions are never
+granted by selecting a snapshot preset.
 
 **What it assigns per workload:**
 
 | Workload | Graph App Roles | EXO RBAC | Entra Directory Role |
 |---|---|---|---|
 | Entra | `Policy.Read.All`, `Directory.Read.All` | -- | -- |
-| EntraAuthenticationMethods (opt-in) | `Policy.Read.AuthenticationMethod` | -- | -- |
 | Exchange | `Exchange.ManageAsApp` | `View-Only Configuration`, `View-Only Recipients` | -- |
 | Intune | 6 Graph app roles (see Permissions section) | -- | -- |
 | SecurityAndCompliance | `Exchange.ManageAsApp`, `InformationProtectionConfig.Read.All`, `Directory.Read.All` | `View-Only Configuration`, `Security Reader` | -- |
 | Teams | `Organization.Read.All`, `TeamSettings.Read.All` | -- | `Global Reader` |
-| AgentAndCopilot (opt-in) | `CopilotPolicySettings.Read` | -- | -- |
+
+| Explicit opt-in (`-Workloads`) | TCM resource scope | Graph application permissions assigned | Entra role assigned |
+|---|---|---|---|
+| `EntraAuthenticationMethods` | [Authentication method and strength policies](https://learn.microsoft.com/en-us/graph/utcm-entra-resources#authenticationstrengthpolicy-resource-type) | `Policy.Read.AuthenticationMethod` | None |
+| `EntraAdministrativeUnits` | [Administrative units](https://learn.microsoft.com/en-us/graph/utcm-entra-resources#administrativeunit-resource-type) | `AdministrativeUnit.Read.All`, `RoleManagement.Read.Directory` | `Security Reader` |
+| `EntraEntitlementManagement` | [Access packages, assignment policies, catalogs, catalog resources, and connected organizations](https://learn.microsoft.com/en-us/graph/utcm-entra-resources#entitlementmanagementaccesspackage-resource-type) | `EntitlementManagement.Read.All` | `Security Reader` |
+| `IntuneWindowsCompliance` | [Windows 10 compliance policies and compliance scripts](https://learn.microsoft.com/en-us/graph/utcm-intune-resources#devicecompliancepolicywindows10-resource-type) | `Group.Read.All`, `DeviceManagementConfiguration.Read.All`, `DeviceManagementScripts.Read.All` | None |
+| `TeamsUser` | [Teams user settings](https://learn.microsoft.com/en-us/graph/utcm-teams-resources#user-resource-type) | `Organization.Read.All`, `Team.ReadBasic.All` | `Global Reader` |
+| `AgentAndCopilot` | [Agent and Copilot preview](#beta-agent-copilot-and-templates) | `CopilotPolicySettings.Read` | None |
+
+Several authentication method resources also require `Group.Read.All`, which the
+existing `EntraAuthenticationMethods` option does not assign. Check the specific
+resource's read row before expanding permissions. The opt-ins above do not assign
+workload write grants or consent to delegated workload permissions.
 
 ```powershell
-# Default workloads (excludes EntraAuthenticationMethods and AgentAndCopilot)
+# Existing starter defaults (excludes all opt-ins)
 Grant-UTCMWorkloadAccess
 
 # Explicitly opt in to authentication strength and method policy read access
 Grant-UTCMWorkloadAccess -Workloads EntraAuthenticationMethods
+
+# Preview narrowly scoped additions; no authentication or tenant changes
+Grant-UTCMWorkloadAccess -Workloads EntraAdministrativeUnits,IntuneWindowsCompliance -WhatIf
 
 # Subset
 Grant-UTCMWorkloadAccess -Workloads Entra,Exchange
@@ -420,7 +441,8 @@ Initialize-UTCM -Workloads Entra -Confirm:$false
 
 `Initialize-UTCM`, `Enable-UTCM`, and `Grant-UTCMWorkloadAccess` use high-impact confirmation.
 Initialization obtains all selected setup scopes before making changes and confirms the overall
-operation once. The default workload set remains all five workloads; select a subset to limit grants.
+operation once. It accepts the same explicit read options as `Grant-UTCMWorkloadAccess`.
+The default workload set remains all five starter workloads; select a subset to limit grants.
 
 ---
 
@@ -470,12 +492,12 @@ schedule. No snapshot job is deleted automatically.
 
 ### `New-UTCMSnapshot`
 
-Creates a new UTCM snapshot. Resources can be specified explicitly or via a named preset.
+Creates a new UTCM snapshot. Specify resources explicitly or select one or more presets.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `-Preset` | `TenantCore` | Named preset from `Presets/resource-presets.json` |
-| `-Resources` | -- | Explicit resource identifiers (overrides `-Preset`) |
+| `-Preset` | `TenantCore` | One or more effective preset names |
+| `-Resources` | -- | Explicit resource identifiers, supplied instead of `-Preset` |
 | `-DisplayName` | Auto-generated | Friendly name (alphanumeric + spaces only) |
 | `-Description` | `"Baseline snapshot"` | Description |
 | `-PollingIntervalSeconds` | `10` | Poll interval during job execution |
@@ -498,22 +520,39 @@ interrupt an in-flight Graph request. Review existing jobs before retrying.
 > **DisplayName constraint:** The UTCM API allows only letters, numbers, and spaces.
 > Any special characters are automatically stripped before submission.
 
-Available presets: `ExchangeCore`, `EntraCore`, `TeamsCore`, `IntuneCore`, `SecCompCore`,
-`TenantCore`, `TeamsCore+Voice`, `IntuneCore+Roles`, `SecurityCore`, `AllSupported`,
-`AgentPreview`, and `CopilotPreview`. The preview presets require `-ApiVersion beta`.
+**Shipped preset coverage** (counts before local overrides):
 
-**All-supported snapshots (v1.5.0):** `AllSupported` is an explicit opt-in to the **244
-resource types** in the reviewed snapshot catalogue: Entra 36, Exchange 66, Intune 67,
-Security/Compliance 24, and Teams 51. `TenantCore` remains the default, and the existing
-presets are unchanged.
+| Preset | Resource types | API version | TCM service principal prerequisites |
+|---|---|---|---|
+| `TenantCore`, `EntraCore`, `ExchangeCore`, `IntuneCore`, `IntuneCore+Roles`, `TeamsCore`, `TeamsCore+Voice`, `SecCompCore`, `SecurityCore` | Existing curated subsets; `TenantCore` (15) is the default | `v1.0` by default | Selected workload read grants |
+| `EntraFull` | 36 Entra types | `v1.0` by default | [Entra permissions and roles](https://learn.microsoft.com/en-us/graph/utcm-entra-resources) |
+| `EntraAuthenticationMethods` | 10 authentication method and strength policy types | `v1.0` by default | `Policy.Read.AuthenticationMethod`; resource-specific group reads |
+| `ExchangeFull` | 66 Exchange types | `v1.0` by default | [Exchange app permission and RBAC](https://learn.microsoft.com/en-us/graph/utcm-exchange-resources) |
+| `IntuneFull` | 67 Intune types | `v1.0` by default | [Intune application permissions](https://learn.microsoft.com/en-us/graph/utcm-intune-resources) |
+| `TeamsFull` | 51 Teams types | `v1.0` by default | [Teams permissions and Global Reader](https://learn.microsoft.com/en-us/graph/utcm-teams-resources) |
+| `SecurityAndComplianceFull` | 24 Security and Compliance types | `v1.0` by default | [Security and Compliance permissions and roles](https://learn.microsoft.com/en-us/graph/utcm-securityandcompliance-resources) |
+| `DefenderForOffice365` | 17 Exchange-backed threat-protection types | `v1.0` by default | Resource-specific Exchange permissions and RBAC |
+| `Purview` | 21 compliance types: eDiscovery, classification, DLP, records/retention, and supervisory review | `v1.0` by default | Resource-specific Security and Compliance permissions and roles |
+| `AllSupported`, `Full` | Same 244 reviewed stable resource types | `v1.0` by default | Read grants for all selected workloads |
+| `AgentPreview`, `CopilotPreview`, `AgentAndCopilotPreview` | 3 Agent, 19 active Copilot, or all 22 | Explicit `beta` | `CopilotPolicySettings.Read` and applicable policy/licensing requirements |
+| `FullWithBeta` | 266: `Full` plus `AgentAndCopilotPreview` | Explicit `beta` | All selected stable and preview workload read grants |
+
+`DefenderForOffice365` and `Purview` are product-aligned subsets, not product-wide
+inventories. Shared or ambiguous types remain in their parent workload presets.
+Combine names with commas: `TeamsCore+Voice` is one literal name, not a combination
+operator. Duplicate resource identifiers are removed case-insensitively in first-seen
+order. A selection submits **one job on one endpoint**. The module does not split a
+mixed request, switch versions, or silently remove incompatible types.
 
 ```powershell
 # Inspect the effective list locally, including any configured preset overrides
-Get-UTCMPreset -Name AllSupported
-Get-UTCMPreset -Name AllSupported -Raw
+Get-UTCMPreset -Name EntraFull,TeamsCore+Voice -Raw
+Get-UTCMPreset -Name FullWithBeta
 
-# With an appropriately authorized Graph connection, create a broad snapshot
-New-UTCMSnapshot -Preset AllSupported -DisplayName "All Supported Baseline"
+# Separate alternatives: create only the snapshot you intend to run
+New-UTCMSnapshot -Preset EntraFull,TeamsCore+Voice
+New-UTCMSnapshot -Preset Full
+New-UTCMSnapshot -Preset FullWithBeta -ApiVersion beta
 ```
 
 The catalogue is a shipped, reviewed list, **not runtime discovery**. It excludes 27
@@ -521,8 +560,8 @@ identifiers explicitly rejected by the v1.0 snapshot service during validation o
 2026-10-21 (UTC). Request acceptance does not guarantee successful extraction of every
 type; workload permissions and available resource instances still matter. A broad
 snapshot can consume substantial extraction quota and does not grant workload access.
-For current-state comparisons, opt in with `Get-UTCMTenantDriftReport -CompareToCurrent -ComparePreset AllSupported`;
-without a comparison override, the baseline's resource types remain the default.
+See [coverage evidence](UNSUPPORTED-RESOURCE-TYPES.md) and
+[licensing and capacity](#get-utcmcapacityestimate).
 
 `AllSupported` includes `microsoft.entra.authenticationstrengthpolicy`. Microsoft
 documents `Policy.Read.AuthenticationMethod` as its TCM service principal read
@@ -586,14 +625,15 @@ When present, `resourceVersion` is preserved on the normalized item.
 
 ### `Get-UTCMPreset`
 
-Lists available resource presets or inspects a specific preset.
+Lists preset names or inspects the combined effective resource list. This command
+does not authenticate, even for preview presets.
 
 ```powershell
 Get-UTCMPreset                          # list all preset names
 Get-UTCMPreset -Name ExchangeCore       # show resources in preset
 Get-UTCMPreset -Name TenantCore -Raw    # raw string array
-Get-UTCMPreset -Name AllSupported -Raw  # comprehensive reviewed snapshot catalogue
-Get-UTCMPreset -Name AgentPreview -Raw
+Get-UTCMPreset -Name EntraFull,TeamsCore+Voice -Raw
+Get-UTCMPreset -Name FullWithBeta -Raw
 ```
 
 Preset precedence remains **built-in defaults → shipped JSON → machine override → user override**.
@@ -609,7 +649,13 @@ write allow-rule is rejected even if another rule denies it), and inability to e
 preset loading with an error rather than silently falling back.
 
 Per-user overrides retain their existing behavior. Overrides that replace an existing preset emit a
-warning; inspect the effective resources before taking a snapshot. Absent Windows environment paths
+warning; inspect the effective resources before taking a snapshot. Shipped groups
+are derived from shipped data, so overriding a component does not change a dependent
+shipped group. For example, overriding `AllSupported` alone does not change `Full`;
+override `Full` directly or explicitly compose the effective workload presets.
+An override cannot remove a shipped preview name's beta requirement. A custom preset
+or explicit resource list with Agent or Copilot types also requires `-ApiVersion beta`.
+Absent Windows environment paths
 are omitted rather than passed to `Join-Path`; no new non-Windows override locations are introduced.
 
 ---
@@ -827,7 +873,9 @@ you can pick a different resource scope for the comparison.
 |---|---|---|
 | `-SnapshotId` | *(interactive)* | Baseline snapshot GUID (prompted if omitted) |
 | `-CompareToCurrent` | — | Create a current-state snapshot and compare |
-| `-ComparePreset` | — | Named preset for the comparison snapshot |
+| `-CreateSnapshot` | off | Create a fresh baseline rather than selecting an existing snapshot |
+| `-SnapshotPreset` | `TenantCore` | One or more baseline presets, only with `-CreateSnapshot` |
+| `-ComparePreset` | — | One or more presets for the comparison snapshot; explicit resources take precedence |
 | `-CompareResources` | — | Explicit resource identifiers for comparison |
 | `-AllowPartialComparison` | off | Investigation-only override for partial extraction; results remain conspicuously incomplete |
 | `-Dashboard` | — | Generate HTML drift report |
@@ -856,9 +904,10 @@ Get-UTCMTenantDriftReport `
   -ComparePreset ExchangeCore `
   -Dashboard
 
-# Full CI pipeline
+# Create a scoped baseline, then compare the same requested types in a second job
 Get-UTCMTenantDriftReport `
-  -SnapshotId <GUID> `
+  -CreateSnapshot `
+  -SnapshotPreset EntraFull,TeamsCore+Voice `
   -CompareToCurrent `
   -ExportJson `
   -Dashboard `
@@ -1101,21 +1150,16 @@ types. Microsoft documents `microsoft.copilot.videogeneration` as deprecated and
 no longer applicable; it is deliberately excluded. Recheck the Microsoft references
 below for changes to this inventory.
 
-The separate workload presets follow Microsoft's resource grouping and avoid mixing
-beta resources into the GA `AllSupported` preset. Other possible groupings include a
-combined beta preset or smaller scenario-specific presets; neither is needed to use
-the current resources. Preset membership is static and can be overridden locally.
-
-`AgentPreview` contains the three documented Agent types. `CopilotPreview` contains
-19 nondeprecated Copilot types; the deprecated video-generation setting is not included.
-Neither is part of the existing 244-type `AllSupported` GA preset. The TCM service
-principal needs the **Microsoft Graph `CopilotPolicySettings.Read` application
+`AgentAndCopilotPreview` combines the two preview presets, and `FullWithBeta` adds
+those resources to the 244-type stable catalogue. `Full` and `AllSupported` do not
+include preview types. The TCM service principal needs the **Microsoft Graph `CopilotPolicySettings.Read` application
 permission** for these snapshots and monitors. To grant it explicitly, use
 `Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot`; this workload is not included
 in the default setup. Review [Microsoft's authentication guidance](https://learn.microsoft.com/en-us/graph/utcm-authentication-setup)
 and verify with `Test-UTCMSetup -IncludePreview`. Copilot settings configured in
-group-level Office Cloud Policy Service policies fail for TCM; this restriction does
-not apply to Agent settings.
+group-level Office Cloud Policy Service policies are incompatible with TCM for the
+same Copilot setting; use tenant-level policies for those settings. This restriction
+does not apply to Agent settings.
 
 Copilot baseline `properties.value` values are strings, with allowed values varying by
 setting. Agent resources instead use the documented nested `properties.valueObject`.
@@ -1123,19 +1167,60 @@ See Microsoft's [Copilot](https://learn.microsoft.com/en-us/graph/utcm-copilot-r
 and [Agent](https://learn.microsoft.com/en-us/graph/utcm-agent-resources) resource guides
 for the supported fields and values.
 
+### API version and caller permissions
+
+| Commands | Version selection | Graph caller permission |
+|---|---|---|
+| `New-UTCMSnapshot`, `Remove-UTCMSnapshot` | Default `v1.0`; explicit `beta` | `ConfigurationMonitoring.ReadWrite.All` |
+| `Get-UTCMAvailableSnapshot`, `Get-UTCMSnapshot`, `Export-UTCMSnapshot` | Default `v1.0`; explicit `beta` for job reads, polling and metadata refresh. Download links are used as issued. | `ConfigurationMonitoring.Read.All` |
+| `Compare-UTCMConfiguration`, `Get-UTCMTenantDriftReport`, `New-UTCMDriftReport`, `ConvertTo-UTCMMonitorResource` | Default `v1.0`; explicit `beta` for all nested TCM calls. Bundle-to-bundle comparison and conversion from local snapshot items do not call Graph. | `ConfigurationMonitoring.Read.All` for reads; `ConfigurationMonitoring.ReadWrite.All` if creating a baseline or current-state job |
+| `Get-UTCMMonitor`, `Get-UTCMDrift`, `Get-UTCMMonitoringResult` | Default `v1.0`; explicit `beta`. Template expansion is beta only. | `ConfigurationMonitoring.Read.All` |
+| `New-UTCMMonitor`, `Update-UTCMMonitor`, `Remove-UTCMMonitor` | Default `v1.0`; explicit `beta`. Beta creates `monitorOnly` monitors; updates require an existing `monitorOnly` monitor. Template-linked creation is beta only. | `ConfigurationMonitoring.ReadWrite.All` |
+| `Get-UTCMTemplate`, `Get-UTCMTemplateVersion` | Explicit `beta` only | `ConfigurationMonitoring.Read.All` |
+| `New-UTCMTemplate`, `Update-UTCMTemplate`, `Remove-UTCMTemplate`, `New-UTCMTemplateVersion`, `Remove-UTCMTemplateVersion` | Explicit `beta` only | `ConfigurationMonitoring.ReadWrite.All` |
+
+These are **caller** permissions, separate from the privileges needed by the setup
+operator and the TCM service principal's workload permissions. See the Graph API
+references for [v1.0](https://learn.microsoft.com/en-us/graph/api/resources/unified-tenant-configuration-management-api-overview?view=graph-rest-1.0)
+and [beta](https://learn.microsoft.com/en-us/graph/api/resources/unified-tenant-configuration-management-api-overview?view=graph-rest-beta).
+The module does not implement remediation, `applyOnce`, or the snapshot-baseline
+list operation. Templates are operations, not additional snapshot resource types.
+Microsoft's beta remediation and monitor documentation imposes **delegated-only**
+restrictions for remediation and `applyOnce` despite broader caller permission
+tables. These operations also require separate **TCM workload delegated permissions
+and signed-in user roles**, for example `CopilotPolicySettings.ReadWrite` and AI
+Administrator for Agent/Copilot. See the
+[resource-by-resource write permissions](https://learn.microsoft.com/en-us/graph/utcm-remediation-applyonce-resources).
+Some beta method pages list US Government availability while the general overview
+describes global-cloud-only availability. Verify each endpoint; the module does not
+establish national-cloud support.
+
+### Example beta snapshot and monitoring workflow
+
 ```powershell
 # Preview the optional application permission grant before making changes.
 Grant-UTCMWorkloadAccess -Workloads AgentAndCopilot -WhatIf
 
-# Explicit preview opt-in; use the same version throughout the workflow.
-$snap = New-UTCMSnapshot -Preset AgentPreview -ApiVersion beta
+# After separately granting required access and signing in with TCM write access:
+Set-MgRequestContext -MaxRetry 0
+Get-UTCMPreset -Name FullWithBeta -Raw  # offline inspection; start with a smaller scope below
+$snap = New-UTCMSnapshot -Preset AgentAndCopilotPreview -ApiVersion beta -NoWait
+Get-UTCMAvailableSnapshot -ApiVersion beta
+Get-UTCMSnapshot -SnapshotId $snap.id -IncludeDetails -ApiVersion beta
+# Export waits for the existing job and follows its service-issued download link.
+Export-UTCMSnapshot -Snapshot $snap.id -Path .\Reports -Format JSON -ApiVersion beta
+
+# After confirming extraction succeeded, compare using the original requested types.
+# This creates a second snapshot job; inspect capacity before running it.
+Get-UTCMTenantDriftReport -SnapshotId $snap.id -CompareToCurrent -Dashboard `
+  -OutputPath .\Reports -NoPrompt -ApiVersion beta
 $resources = @(ConvertTo-UTCMMonitorResource -SnapshotId $snap.id -ApiVersion beta)
 
-# Create and inspect an immutable template version, then explicitly pin a monitor.
-$template = New-UTCMTemplate -DisplayName 'Agent baseline' -BaselineResources $resources -ApiVersion beta
+# Optional: create and inspect an immutable template version, then pin a monitor.
+$template = New-UTCMTemplate -DisplayName 'Preview baseline' -BaselineResources $resources -ApiVersion beta
 Get-UTCMTemplate -TemplateId $template.id -IncludeBaseline -ApiVersion beta
 Get-UTCMTemplateVersion -TemplateId $template.id -ApiVersion beta
-New-UTCMMonitor -DisplayName 'Agent monitor' -TemplateId $template.id -TemplateVersion 1 -ApiVersion beta
+New-UTCMMonitor -DisplayName 'Preview monitor' -TemplateId $template.id -TemplateVersion 1 -ApiVersion beta
 
 # Preview a new version or a specific version deletion.
 New-UTCMTemplateVersion -TemplateId $template.id -BaselineDisplayName 'Revised' `
@@ -1157,13 +1242,38 @@ match the resource namespace. `TenantCore`, `SecurityCore` and the other `*Core`
 presets are curated subsets, not complete workload inventories. In particular,
 Defender for Office 365 threat policies appear under `microsoft.exchange`, while
 Microsoft's Defender and Purview references share `microsoft.securityandcompliance`
-resources. `AllSupported` is an opt-in, reviewed snapshot catalogue across the GA
-workloads, not a live discovery operation.
+resources. The broad presets are not live discovery operations and do not imply
+successful collection for each resource.
 
-The [snapshot coverage record](UNSUPPORTED-RESOURCE-TYPES.md) lists 27 schema types
-previously rejected by the v1.0 snapshot service. Microsoft currently documents
-resource-specific read permissions for five of those types, but this does not overturn
-the snapshot rejection:
+For **Entra**, the resource tables include distinct Conditional Access, directory
+RBAC/PIM, authentication, and identity governance permissions. Don't treat the
+starter `Entra` grants as covering all of them. For **Exchange** and Exchange-backed
+**Defender for Office 365**, check the documented role groups and management roles
+in addition to `Exchange.ManageAsApp`. For **Purview** and other Security and
+Compliance types, Microsoft lists `Exchange.ManageAsApp` and resource-specific
+Entra `Compliance Administrator` or `Security Reader` roles. These are not the
+module's existing Exchange `Security Reader` management-role grant. Additional
+Exchange/Defender/Purview roles are not granted automatically.
+
+For **Intune**, `Group.Read.All` accompanies many device, app and enrollment grants.
+The [Windows custom settings catalog policy](https://learn.microsoft.com/en-us/graph/utcm-intune-resources#settingcatalogcustompolicywindows10-resource-type)
+read row lists `DeviceManagementConfiguration.ReadWrite.All`; the module does
+not grant that write permission as part of read setup. For **Teams**, Global Reader
+and `Organization.Read.All` are documented, with `Team.ReadBasic.All` additionally
+required for the Teams user type. Use the per-resource links in the
+[preset coverage table](#new-utcmsnapshot) to scope permissions rather than granting
+their union preemptively.
+
+The [snapshot coverage record](UNSUPPORTED-RESOURCE-TYPES.md) documents
+[observed extraction gaps](UNSUPPORTED-RESOURCE-TYPES.md#known-extraction-gaps)
+for social identity providers, eDiscovery, compliance security filters, auto sensitivity
+label policies, and supervisory review. These types remain in broad presets; a partial
+snapshot must not be used as a complete baseline. Their tracking issues describe the
+least-privilege and exporter limitations without automatically granting broader roles.
+
+The record also lists 27 schema types previously rejected by the v1.0 snapshot
+service. Microsoft currently documents resource-specific read permissions for five
+of those types, but this does not overturn the snapshot rejection:
 
 | Resource | TCM service principal read requirements from Microsoft |
 |---|---|
@@ -1175,7 +1285,7 @@ The remaining 22 have no resource-specific section in the current Microsoft work
 references; their precise workload permissions and current snapshot extraction support
 remain unverified. The current linked monitor schema also omits
 `microsoft.intune.settingcatalogcustompolicywindows10`, which remains in the unchanged
-`AllSupported` preset; absence from the schema alone does not establish snapshot failure.
+`AllSupported` and new full presets; absence from the schema alone does not establish snapshot failure.
 Schema presence or an accepted job does not establish successful extraction. Review
 each resource's current Microsoft documentation, job status and `errorDetails`, and
 the [TCM authentication guidance](https://learn.microsoft.com/en-us/graph/utcm-authentication-setup).

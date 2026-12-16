@@ -191,6 +191,27 @@ Describe 'Graph connection permission handling' {
             }
         }
 
+        It 'Routes SDK device-code output to the host instead of the null sink' {
+            $script:connectionTestContext = $null
+            $script:displayedDevicePrompt = $false
+            Mock Connect-MgGraph {
+                param($Scopes, $TenantId)
+                'To sign in, open the device login page and enter ABCD-EFGH.'
+                $script:connectionTestContext = [pscustomobject]@{
+                    AuthType = 'Delegated'; Scopes = $Scopes; TenantId = $TenantId
+                }
+            }
+            Mock Out-Default {
+                $script:displayedDevicePrompt = $true
+            }
+
+            Ensure-GraphConnection -UseDeviceCode -Scopes 'Directory.Read.All'
+
+            $script:displayedDevicePrompt | Should -BeTrue
+            Should -Invoke Out-Default -Times 1 -Exactly
+            Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $UseDeviceCode }
+        }
+
         It 'Does not enable device code or change context scope for an explicitly false switch' {
             $script:connectionTestContext = $null
             Ensure-GraphConnection -UseDeviceCode:$false
