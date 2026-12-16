@@ -112,9 +112,9 @@ Describe "Drift report document" {
         $script:html | Should -Not -Match ([regex]::Escape('<script>alert(2)'))
         $script:html | Should -Match ([regex]::Escape('&lt;img src=x onerror=alert(1)&gt;'))
     }
-    It "Contains only the two expected scripts plus JSON data islands" {
+    It "Contains only the theme and report scripts plus JSON data islands" {
         $types = [regex]::Matches($script:html, '<script(?<a>[^>]*)>') | ForEach-Object { $_.Groups['a'].Value.Trim() }
-        @($types | Where-Object { $_ -eq '' }).Count | Should -Be 1
+        @($types | Where-Object { $_ -eq '' }).Count | Should -Be 2
         @($types | Where-Object { $_ -ne '' -and $_ -notmatch '^type="application/json"' }).Count | Should -Be 0
     }
     It "Does not link a non-https resourceLocation" {
@@ -131,12 +131,15 @@ Describe "Drift report document" {
         @($names | Where-Object { $_ -eq 'src' }).Count | Should -Be 0
         @([regex]::Matches($markup, 'href="([^"#][^"]*)"')).Count | Should -Be 0
     }
-    It "Pins the script and style by SHA-256 in the CSP, matching the actual element text" {
+    It "Pins both scripts and the style by SHA-256 in the CSP, matching the actual element text" {
         $csp = [regex]::Match($script:html, 'http-equiv="Content-Security-Policy" content="([^"]+)"').Groups[1].Value
-        $js  = [regex]::Match($script:html, '(?s)<script>(.*?)</script>').Groups[1].Value
+        $scripts = [regex]::Matches($script:html, '(?s)<script>(.*?)</script>')
         $css = [regex]::Match($script:html, '(?s)<style>(.*?)</style>').Groups[1].Value
         $csp | Should -Match "default-src 'none'"
-        $csp | Should -Match ([regex]::Escape("script-src '$(Get-Sha256Csp $js)'"))
+        $scripts.Count | Should -Be 2
+        foreach ($scriptTag in $scripts) {
+            $csp | Should -Match ([regex]::Escape("'$(Get-Sha256Csp $scriptTag.Groups[1].Value)'"))
+        }
         $csp | Should -Match ([regex]::Escape("style-src '$(Get-Sha256Csp $css)'"))
     }
     It "Is LF-normalized (required for the CSP hash to match in browsers)" {
@@ -156,6 +159,12 @@ Describe "Drift report document" {
         $rows = ($json | ConvertFrom-Json).rows
         @($rows).Count | Should -Be 3
         $rows[0].PSObject.Properties.Name | Should -Be @('Id', 'DisplayName', 'Type', 'DriftType', 'NormalizedData')
+    }
+    It "Provides separate workload tabs for drift and current state" {
+        $script:html | Should -Match 'role="tab" id="tab-drift-all"'
+        $script:html | Should -Match 'role="tab" id="tab-current-all"'
+        $script:html | Should -Match 'id="panel-drift"'
+        $script:html | Should -Match 'id="panel-current"'
     }
 }
 
@@ -182,6 +191,44 @@ Describe "Snapshot report document" {
             @([regex]::Matches($html, 'class="wl-group"')).Count | Should -Be 3
             $html | Should -Match '\(unnamed\)'
             $html | Should -Match 'data-workload="unknown"'
+        }
+    }
+    It "Displays nested configuration as encoded property rows while preserving raw JSON" {
+        InModuleScope UTCM.Tools {
+            $item = [pscustomobject]@{
+                Id = '1'; DisplayName = 'Nested'; Type = 'microsoft.entra.test'; Workload = 'entra'
+                Data = [pscustomobject]@{ Parent = @{ Child = '<img src=x>' }; Values = @('first', 'second'); Empty = @() }
+            }
+            $html = Format-UTCMInventoryItem -Item $item
+            $html | Should -Match 'Parent\.Child</th>'
+            $html | Should -Match 'Values\[0\]</th>'
+            $html | Should -Match 'Values\[1\]</th>'
+            $html | Should -Match 'Empty</th>.*?\[\]'
+            $html | Should -Match '&lt;img src=x&gt;'
+            $html | Should -Not -Match '<img src=x>'
+            $html | Should -Match '<summary>Raw JSON</summary><pre class="raw">'
+        }
+    }
+    It "Keeps a null inventory value as JSON null in the raw data" {
+        InModuleScope UTCM.Tools {
+            $item = [pscustomobject]@{ Id = '1'; DisplayName = 'Null'; Type = ''; Workload = 'unknown'; Data = $null }
+            $html = Format-UTCMInventoryItem -Item $item
+            $html | Should -Match '<pre class="raw">null</pre>'
+            $html | Should -Match '\(value\)</th>.*?null'
+        }
+    }
+    It "Adds workload tabs and a scoped panel to snapshot controls" {
+        InModuleScope UTCM.Tools {
+            $items = @(
+                [pscustomobject]@{ id = '1'; type = 'microsoft.entra.policy'; data = @{ Name = 'A' } },
+                [pscustomobject]@{ id = '2'; type = 'microsoft.exchange.rule'; data = @{ Name = 'B' } }
+            )
+            $html = Format-UTCMSnapshotReportHtml -Items $items -SnapshotName 'S' -SnapshotId 'id' -Created $null -Status 'succeeded' -GeneratedUtc 'now'
+            $html | Should -Match 'role="tablist"'
+            $html | Should -Match 'data-workload-tab="entra"'
+            $html | Should -Match 'data-workload-tab="exchange"'
+            $html | Should -Match 'aria-controls="panel-snap"'
+            $html | Should -Match 'id="panel-snap"'
         }
     }
 }

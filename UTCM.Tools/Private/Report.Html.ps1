@@ -62,7 +62,18 @@ function Format-UTCMReportDocument {
 
     $css = "`n" + (ConvertTo-UTCMLfText (Get-UTCMReportCss)) + "`n"
     $js  = "`n" + (ConvertTo-UTCMLfText (Get-UTCMReportScript)) + "`n"
-    $csp = "default-src 'none'; script-src '{0}'; style-src '{1}'; base-uri 'none'; form-action 'none'" -f (Get-UTCMCspHash $js), (Get-UTCMCspHash $css)
+    $theme = @'
+
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+
+'@
+    $theme = ConvertTo-UTCMLfText $theme
+    $csp = "default-src 'none'; script-src '{0}' '{1}'; style-src '{2}'; base-uri 'none'; form-action 'none'" -f (Get-UTCMCspHash $theme), (Get-UTCMCspHash $js), (Get-UTCMCspHash $css)
     $t = ConvertTo-UTCMHtmlText $Title
     $rt = ConvertTo-UTCMHtmlText $ReportType
 
@@ -75,11 +86,23 @@ function Format-UTCMReportDocument {
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="$csp">
 <title>$t</title>
+<script>$theme</script>
 <style>$css</style>
 </head>
 <body data-report="$rt">
 <a class="skip" href="#main">Skip to report</a>
 <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<div class="wrap theme-controls needs-js" role="group" aria-label="Report appearance">
+  <label class="fld">Theme
+    <select id="report-theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="custom">Custom</option></select>
+  </label>
+  <label class="fld" hidden>Custom background
+    <select id="report-theme-base"><option value="light">Light</option><option value="dark">Dark</option></select>
+  </label>
+  <label class="fld" hidden>Custom accent
+    <select id="report-theme-accent"><option value="blue">Blue</option><option value="mono">Monochrome</option></select>
+  </label>
+</div>
 $Body
 <script>$js</script>
 </body>
@@ -144,7 +167,7 @@ function Format-UTCMPropertyTable {
     [void]$sb.Append('</tr></thead><tbody>')
 
     foreach ($r in $shown) {
-        $path = [System.Net.WebUtility]::HtmlEncode($r.Path)
+        $path = ConvertTo-UTCMHtmlText $r.Path
         if ($Mode -eq 'diff') {
             $st = switch ($r.Status) {
                 'changed'   { '&ne; Changed' }
@@ -239,10 +262,13 @@ function Format-UTCMInventoryItem {
 
     $enc = [System.Net.WebUtility]
     $name = if ($Item.DisplayName) { $Item.DisplayName } else { '(unnamed)' }
-    $json = ''
-    if ($null -ne $Item.Data) {
-        try { $json = $Item.Data | ConvertTo-Json -Depth 99 } catch { $json = [string]$Item.Data }
+    $json = ConvertTo-Json -InputObject $Item.Data -Depth 99 -ErrorAction Stop
+    $properties = [ordered]@{}
+    ConvertTo-UTCMFlatProperty -Value $Item.Data -Into $properties
+    $propertyRows = foreach ($key in $properties.Keys) {
+        [pscustomobject]@{ Path = $key; Current = $properties[$key] }
     }
+    $table = Format-UTCMPropertyTable -Rows @($propertyRows) -Mode single -Label ("Configuration properties for " + $name)
     $preview = $enc::HtmlEncode((Get-UTCMItemPreview -Data $Item.Data))
     $idCell = if ($Item.Id) { "<span class=`"idl`" data-col=`"id`">$(Format-UTCMCopyable $Item.Id -Tag 'code' -IsId)</span>" } else { '' }
     $wl = ConvertTo-UTCMHtmlText $Item.Workload
@@ -250,7 +276,7 @@ function Format-UTCMInventoryItem {
     return @"
 <tbody class="item" data-workload="$wl" data-type="$(ConvertTo-UTCMHtmlText $Item.Type)" data-name="$(ConvertTo-UTCMHtmlText $Item.DisplayName)" data-id="$(ConvertTo-UTCMHtmlText $Item.Id)">
 <tr class="main"><td data-label="Resource"><span class="nm">$($enc::HtmlEncode($name))</span>$idCell</td><td data-col="type" data-label="Type">$($enc::HtmlEncode($Item.Type))</td><td data-col="workload" data-label="Workload">$wl</td><td data-col="preview" data-label="Preview">$preview</td></tr>
-<tr class="detail"><td colspan="4"><details><summary>Configuration JSON</summary><pre class="raw">$($enc::HtmlEncode($json))</pre></details></td></tr>
+<tr class="detail"><td colspan="4"><details><summary>Configuration details</summary>$table<details class="rawwrap"><summary>Raw JSON</summary><pre class="raw">$($enc::HtmlEncode($json))</pre></details></details></td></tr>
 </tbody>
 "@
 }
@@ -315,9 +341,21 @@ function Format-UTCMToolbar {
         }
         [void]$sb.Append('</div>')
     }
+    if ($Workloads -and @($Workloads).Count -gt 0) {
+        [void]$sb.Append("<div class=`"workload-tabs needs-js`" role=`"tablist`" aria-label=`"Filter by workload`">")
+        [void]$sb.Append("<button type=`"button`" role=`"tab`" id=`"tab-$sid-all`" data-workload-tab=`"`" aria-controls=`"panel-$sid`" aria-selected=`"true`" tabindex=`"0`">All workloads</button>")
+        $index = 0
+        foreach ($workload in $Workloads) {
+            $index++
+            $value = ConvertTo-UTCMHtmlText $workload
+            [void]$sb.Append("<button type=`"button`" role=`"tab`" id=`"tab-$sid-$index`" data-workload-tab=`"$value`" aria-controls=`"panel-$sid`" aria-selected=`"false`" tabindex=`"-1`">$value</button>")
+        }
+        [void]$sb.Append('</div>')
+    }
     foreach ($pair in @(@('workload', 'Workload', $Workloads, 'All workloads'), @('type', 'Resource type', $Types, 'All types'))) {
         if ($pair[2] -and @($pair[2]).Count -gt 0) {
-            [void]$sb.Append("<div class=`"fld`"><label for=`"$($pair[0])-$sid`">$($pair[1])</label><select id=`"$($pair[0])-$sid`" data-f=`"$($pair[0])`"><option value=`"`">$($pair[3])</option>")
+            $hidden = if ($pair[0] -eq 'workload') { ' hidden' } else { '' }
+            [void]$sb.Append("<div class=`"fld`"$hidden><label for=`"$($pair[0])-$sid`">$($pair[1])</label><select id=`"$($pair[0])-$sid`" data-f=`"$($pair[0])`"><option value=`"`">$($pair[3])</option>")
             foreach ($o in $pair[2]) { $ov = ConvertTo-UTCMHtmlText $o; [void]$sb.Append("<option value=`"$ov`">$ov</option>") }
             [void]$sb.Append('</select></div>')
         }
@@ -465,9 +503,11 @@ $(Format-UTCMSummaryCard -Cards @(
 <section class="scope changed-only" data-scope="drift" data-dlname="UTCM-Drift-Report-$($enc::HtmlEncode($SnapshotId))" data-download="island" data-island="utcm-drift-data" data-sort="status" aria-labelledby="drift-h">
 <h2 id="drift-h">Drift details</h2>
 $toolbar
+<div id="panel-drift" data-workload-panel>
 <p class="count" data-count></p>
 <p class="empty" data-empty hidden>No resources match the current search and filters.</p>
 <div data-list data-flat><table id="drifttable" class="rtable" aria-label="UTCM drift report"><caption class="sr-only">Resources that differ from the baseline</caption>$head$($body.ToString())</table><div data-pager></div></div>
+</div>
 <script type="application/json" id="utcm-drift-data">{"rows":$(ConvertTo-UTCMJsonIsland -InputObject @($islandRows))}</script>
 </section>
 "@)
@@ -487,9 +527,11 @@ $toolbar
 <h2 id="current-h">Full current state ($($items.Count) items)</h2>
 <p class="note">$currentStateNote</p>
 $toolbar
+<div id="panel-current" data-workload-panel>
 <p class="count" data-count></p>
 <p class="empty" data-empty hidden>No resources match the current search and filters.</p>
 <div data-list data-flat><table id="currentTable" class="rtable" aria-label="Current configuration state"><caption class="sr-only">All current configuration items</caption>$head$($body.ToString())</table><div data-pager></div></div>
+</div>
 </section>
 "@)
     }
@@ -552,6 +594,7 @@ $(Format-UTCMSummaryCard -Cards @(
 <section class="scope" data-scope="snapshot" data-dlname="Snapshot-$($enc::HtmlEncode($SnapshotId))" data-download="dom" data-groupable="1" data-sort="name" data-presorted="1" aria-labelledby="snap-h">
 <h2 id="snap-h">Resources</h2>
 $toolbar
+<div id="panel-snap" data-workload-panel>
 <p class="count" data-count></p>
 <p class="empty" data-empty hidden>No resources match the current search and filters.</p>
 <div data-grouped-wrap>
@@ -565,7 +608,7 @@ $toolbar
             $open = if ($openAll) { ' open' } else { '' }
             [void]$sb.Append("<details class=`"wl-group`" data-wl=`"$wl`"$open><summary>$wl <span class=`"gc`">($($g.Count))</span></summary><div data-list data-group=`"$wl`"><table class=`"rtable`"><caption class=`"sr-only`">$wl resources</caption>$head$($rows.ToString())</table><div data-pager></div></div></details>")
         }
-        [void]$sb.Append("</div><div data-flat-wrap hidden><div data-list data-flat><table id=`"snapTable`" class=`"rtable`"><caption class=`"sr-only`">All resources</caption>$head</table><div data-pager></div></div></div></section>")
+        [void]$sb.Append("</div><div data-flat-wrap hidden><div data-list data-flat><table id=`"snapTable`" class=`"rtable`"><caption class=`"sr-only`">All resources</caption>$head</table><div data-pager></div></div></div></div></section>")
     }
 
     [void]$sb.Append('</main></div>')

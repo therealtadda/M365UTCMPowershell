@@ -9,10 +9,10 @@ function New-UTCMDriftReport {
 
         Produces a single HTML file (no external resources) with:
           - Summary cards (resources with drift, Changed, Missing, Added) and workload / type distribution.
-          - A searchable, filterable, sortable, paged table of drifted resources. A resource that changed
+          - Workload tabs and a searchable, filterable, sortable, paged table of drifted resources. A resource that changed
             is reported once as "Changed" with a property-level baseline vs current comparison; the full
             JSON stays available as a secondary "Raw JSON" detail.
-          - A "Full current state" section when -CurrentItems is provided.
+          - A "Full current state" section with property tables and raw JSON when -CurrentItems is provided.
           - Column chooser, CSV/JSON downloads, copy buttons, shareable filter state (URL hash), print layout.
 
         A modified resource appears in Compare-UTCMConfiguration output as two rows (one per side); the
